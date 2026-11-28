@@ -263,13 +263,22 @@ veröffentlicht). Lokal baut er mit `crates/texgrove-plugin/local-api.toml` gege
 Meshgrove eintragen.
 - [ ] Tests, installiert, auf dem Desk.
 
+### Nach der Desk-Runde zu Etappe 1 (28.11.)
+- [x] Werkzeuge und Hinweiszeile in der 3D-Ansicht (Meshgrove: `tools`, `caption` am MeshView);
+      Meshgroves eigene Knöpfe nach rechts, als Zeichen.
+- [x] Kantenwinkel für „Fläche markieren“ als Schieber; jede Markierung behält ihren Winkel.
+- [x] Die Kamera springt nach einem Klick nicht mehr zurück (Meshgrove: neue Vorschau im selben
+      MeshView übernimmt die Ansicht).
+- [x] Keine Leiste unten: Zusammenfassung über Zurück/Weiter, „Textur auftragen“ rechts
+      (Meshgrove: `spacer` in Zeilen).
+
 ### Etappe 2: Ebenen, Suche, Markierungen, Hover
 - [ ] Ebenen als Zeilen (Bild, Name, Zusammenfassung) ab zwei Ebenen; „Deckt ab / Kommt dazu“ ab
       Ebene 2; „Wo“ je Ebene.
 - [ ] Texturkacheln mit Namen darunter (wie die Halter in Bingroves Galerie), Suche über alle
       Gruppen.
-- [ ] Markierungen folgen „Flächen“: überall/außen/innen = markiert ohne Textur, „Markiert“ =
-      nur dort. Alte Projekte werden so gelesen.
+- [x] Markierungen folgen „Flächen“: überall/außen/innen = markiert ohne Textur, „Markiert“ =
+      nur dort. Alte Projekte werden so gelesen. (Vorgezogen nach der Desk-Runde zu Etappe 1.)
 - [ ] Neuere Plugin-API, Werkzeug „Fläche“ mit Hover.
 - [ ] Zufallsspaziergang (Schritte, Ebenen, Markierungen, Rückgängig/Wiederholen), der eigene
       gespeicherte Stand des Nutzers; installiert, auf dem Desk.
