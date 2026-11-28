@@ -233,3 +233,38 @@ Aufgefallen: Kantenlänge wirkt in Stufen (halbiert oder nicht) – ein Dreiecks
       dessen Notizen zeigen Texgroves Banner und Release-Seite), Meshgrove-Entwurf veröffentlichen
 - [ ] Website: Abschnitt für Texgrove (Texte de/en, Bilder mit den shot-tools), Version 0.9.0
 - [ ] Davis: Nachricht an CNC Kitchen (`out/cnc-kitchen-info.md`)
+## UI-Überarbeitung (mit dem Nutzer abgestimmt am 28.11.2026 auf dem Review Desk)
+
+Gewählt: vier Schritte (Modell → Textur → Wo → Erzeugen) wie in Bingrove, die Werkzeugleiste
+immer auf der Vorschau, Ebenen als Zeilen ab zwei Ebenen, „Textur auftragen“ in einer Leiste
+unten, die immer sichtbar ist. Bingroves acht Ordnungsregeln gelten. Mockups: Runden
+`texgrove-concepts` und `texgrove-mix` in `.review/`. Alles lokal (Zweig
+`feature/panel-overhaul`), PR erst, wenn alles fertig ist und der Nutzer es sagt.
+
+### Etappe 0: Meshgrove (Zweig `feature/plugin-form-layout` im Worktree `MeshGrove-forms`)
+- [ ] Malwerkzeug „Fläche“: die glatte Fläche unter dem Zeiger leuchtet vor dem Klick auf
+      (gleiche Regel wie `select::surface`, Kantenwinkel vom Plugin). Optionales Feld, ältere
+      Meshgroves ignorieren es.
+- [ ] Ein Scroll-Bereich lässt Platz für das, was in seiner Spalte danach kommt (Leiste unten).
+- [ ] Tests, Doku (`docs/plugins.md`), installiert, auf dem Desk.
+
+### Etappe 1: Texgrove-Panel
+- [ ] Panel-Tests wie in Bingrove (nativ, Host-Info gestubbt), bevor umgebaut wird.
+- [ ] Vier Schritte mit Schrittleiste und Zurück/Weiter; Werkzeugleiste auf der Vorschau
+      (Drehen, Fläche markieren, Pinsel, Auf Fläche legen, Rückgängig, Wiederholen, Ohne Textur).
+- [ ] Leiste unten: Zusammenfassung in einer Zeile, „Textur auftragen“, beim Arbeiten Fortschritt
+      und Abbrechen.
+- [ ] Hinweise als ein Chip „⚠ 2 Hinweise“ auf der Vorschau, ganz in Schritt 4.
+- [ ] Ordnungsregeln: Paare in einer Zeile, Ausblenden statt Ausgrauen, „Mehr“ für Seltenes.
+- [ ] Tests, installiert, auf dem Desk.
+
+### Etappe 2: Ebenen, Suche, Markierungen, Hover
+- [ ] Ebenen als Zeilen (Bild, Name, Zusammenfassung) ab zwei Ebenen; „Deckt ab / Kommt dazu“ ab
+      Ebene 2; „Wo“ je Ebene.
+- [ ] Texturkacheln mit Namen darunter (wie die Halter in Bingroves Galerie), Suche über alle
+      Gruppen.
+- [ ] Markierungen folgen „Flächen“: überall/außen/innen = markiert ohne Textur, „Markiert“ =
+      nur dort. Alte Projekte werden so gelesen.
+- [ ] Neuere Plugin-API, Werkzeug „Fläche“ mit Hover.
+- [ ] Zufallsspaziergang (Schritte, Ebenen, Markierungen, Rückgängig/Wiederholen), der eigene
+      gespeicherte Stand des Nutzers; installiert, auf dem Desk.
