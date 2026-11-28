@@ -38,8 +38,16 @@ pub struct PanelState {
     /// The brush's radius in mm and how much of it marks fully, in percent.
     pub brush: f32,
     pub hardness: f32,
-    /// The tab of the settings in front: texture, where, models, file.
+    /// The step in front: model, texture, where, make.
     pub tab: usize,
+    /// The furthest step the user went to: the steps before it carry a tick.
+    pub reached: usize,
+    /// The rarer texture settings are unfolded.
+    #[serde(skip)]
+    more: bool,
+    /// The notes stand in full under the tools.
+    #[serde(skip)]
+    show_notes: bool,
     /// Put what is made onto a print list as well, and the list's name (none: [`LIST`]).
     pub to_list: bool,
     pub list_name: String,
@@ -160,6 +168,10 @@ impl TexturePanel {
                 if let Some(first) = first {
                     s.undone.clear();
                     s.selected = first;
+                    // The model is chosen: on to its texture.
+                    if s.tab == STEP_MODEL {
+                        s.go_to(STEP_TEXTURE);
+                    }
                 }
                 changed = true;
             }
@@ -289,6 +301,16 @@ impl TexturePanel {
                         changed = true;
                     }
                     "apply" => effects.extend(s.start_batch()),
+                    "step_back" => {
+                        let to = s.tab.min(STEP_MAKE).saturating_sub(1);
+                        s.go_to(to);
+                    }
+                    "step_next" => {
+                        let to = (s.tab + 1).min(STEP_MAKE);
+                        s.go_to(to);
+                    }
+                    "more" => s.more = !s.more,
+                    "notes" => s.show_notes = !s.show_notes,
                     "cancel" => {
                         if let Some((i, ..)) = s.batch.current {
                             effects.push(Effect::CancelJob { job: format!("export:{i}") });
@@ -448,6 +470,12 @@ impl PanelState {
         self.sources.len() - 1
     }
 
+    /// Puts step `to` in front; the steps before it count as reached.
+    fn go_to(&mut self, to: usize) {
+        self.tab = to.min(STEP_MAKE);
+        self.reached = self.reached.max(self.tab);
+    }
+
     /// The print list the files go onto: the name typed in, or Texgrove's own.
     fn print_list(&self) -> String {
         match self.list_name.trim() {
@@ -537,7 +565,7 @@ impl PanelState {
                 return false;
             }
             ("tabs", _) => {
-                self.tab = value.as_u64().unwrap_or(0) as usize;
+                self.go_to(value.as_u64().unwrap_or(0) as usize);
                 return false;
             }
             ("to_list", _) => {
@@ -875,185 +903,169 @@ fn number(id: &str, value: f32, min: f64, max: f64, step: f64, unit: Unit, decim
 }
 
 impl PanelState {
+    /// The preview with its tools beside the four steps, and the bar along the bottom with
+    /// what will be made and the button that makes it.
     fn render(&self) -> Node {
-        Node::Split {
-            vertical: false,
-            ratio: 0.6,
-            first: Box::new(self.view_part()),
-            second: Box::new(self.settings_part()),
-        }
+        Node::column(vec![
+            Node::Split {
+                vertical: false,
+                ratio: 0.58,
+                first: Box::new(self.view_part()),
+                second: Box::new(self.steps()),
+            },
+            Node::Separator,
+            self.bar(),
+        ])
     }
 
+    /// Left: a message of the last run, the tools, the notes and the 3D view, which takes the
+    /// room that is left.
     fn view_part(&self) -> Node {
         let mut children = Vec::new();
-        match (&self.view.shown, self.sources.get(self.selected)) {
-            (_, None) => children.push(Node::Notice {
-                level: Level::Info,
-                text: tr(
-                    "Ein Modell in der Galerie rechts anklicken und „Textur auftragen …“ wählen, oder hier eine Datei wählen.",
-                    "Right-click a model in the gallery and choose “Apply texture …”, or choose a file here.",
-                )
-                .into(),
-            }),
-            (Some(shown), Some(_)) => {
-                let stamping = self.tool == Tool::Off && self.recipe().mapping == MappingChoice::Stamp;
-                let tint = Some(if self.include { INCLUDED } else { LEFT_OUT }.to_owned());
-                let paint = match self.tool {
-                    Tool::Fill => Some(MeshPaint { tool: PaintTool::Click, tint, ..MeshPaint::default() }),
-                    Tool::Brush => {
-                        Some(MeshPaint { tool: PaintTool::Brush, radius_mm: self.brush_radius(), tint, erase_tint: None })
-                    }
-                    Tool::Lay => Some(MeshPaint { tool: PaintTool::Click, ..MeshPaint::default() }),
-                    Tool::Off if stamping => Some(MeshPaint { tool: PaintTool::Click, ..MeshPaint::default() }),
-                    Tool::Off => None,
-                };
-                // While a tool is in hand, what gets no texture shows in colour.
-                let marking = matches!(self.tool, Tool::Fill | Tool::Brush);
-                let overlay = self.view.marks.as_ref().filter(|_| marking).map(|marks| MeshOverlay {
-                    key: marks.clone(),
-                    revision: self.view.marks_revision,
-                    palette: vec!["#00000000".into(), format!("{LEFT_OUT}b0")],
-                });
-                children.push(Node::MeshView {
-                    id: "view".into(),
-                    key: shown.clone(),
-                    revision: self.view.revision,
-                    height: Some(460.0),
-                    bed: self.host.bed,
-                    frame: None,
-                    paint,
-                    overlay,
-                });
-            }
-            (None, Some(_)) => children.push(Node::Progress { fraction: None, text: Some(tr("Modell wird geladen …", "Loading the model …").into()) }),
-        }
-        if let Some((_, fraction, message)) = &self.view.running {
-            children.push(Node::Progress {
-                fraction: Some(*fraction),
-                text: Some(tf!("Vorschau: {}", "Preview: {}", message)),
-            });
-        }
-        if let Some(error) = &self.view.failed {
-            children.push(Node::Notice { level: Level::Error, text: error.clone() });
-        }
-        for warning in &self.view.warnings {
-            children.push(Node::Notice { level: Level::Warn, text: warning.clone() });
-        }
-        if !self.sources.is_empty() {
-            let label = if self.plain {
-                tr("Mit Textur zeigen", "Show with texture")
-            } else {
-                tr("Ohne Textur zeigen", "Show without texture")
-            };
-            children.push(Node::row(vec![
-                Node::Button { id: "plain".into(), label: label.into(), primary: false, enabled: true },
-                Node::Label {
-                    text: tr(
-                        "Die Vorschau ist gröber als die fertige Datei.",
-                        "The preview is coarser than the finished file.",
-                    )
-                    .into(),
-                    style: TextStyle::Weak,
-                },
-            ]));
-        }
-        if !self.sources.is_empty() {
-            children.extend(self.tools());
-        }
-        // How the work goes and how it ended stand here, below the preview, where they are in
-        // sight however far the settings beside it are scrolled.
-        if let Some((i, fraction, message)) = &self.batch.current {
-            let left = self.batch.queue.len();
-            children.push(Node::Progress {
-                fraction: Some(*fraction),
-                text: Some(tf!("{}: {} (noch {})", "{}: {} ({} more)", self.sources[*i].name, message, left)),
-            });
-        }
         if let Some((level, text)) = &self.message {
             children.push(Node::Notice { level: *level, text: text.clone() });
         }
-        Node::column(children)
-    }
-
-    /// The tools for saying by hand where the texture goes.
-    fn tools(&self) -> Vec<Node> {
-        let source = self.sources.get(self.selected);
-        let strokes = source.map_or(0, |source| source.strokes.len());
-        // A project's objects stand where the slicer put them; one mesh can be laid down here.
-        let one_mesh = source.is_some_and(|source| source.parts.is_empty());
-        let turned = source.is_some_and(|source| source.turned.is_some());
-        let choice = |value: &str, label: &str| Choice { value: value.into(), label: label.into() };
-        let mut nodes = vec![Node::Separator];
-        let mut first = vec![
-            Node::Label { text: tr("Linke Maustaste:", "Left mouse button:").into(), style: TextStyle::Strong },
-            Node::Radio {
-                id: "tool".into(),
-                options: vec![
-                    choice("off", tr("Drehen", "Turn")),
-                    choice("fill", tr("Fläche markieren", "Mark a surface")),
-                    choice("brush", tr("Pinsel", "Brush")),
-                    choice("lay", tr("Auf Fläche legen", "Lay on a face")),
-                ],
-                selected: match self.tool {
-                    Tool::Off => "off",
-                    Tool::Fill => "fill",
-                    Tool::Brush => "brush",
-                    Tool::Lay => "lay",
-                }
+        let Some(_) = self.sources.get(self.selected) else {
+            children.push(Node::Notice {
+                level: Level::Info,
+                text: tr(
+                    "Ein Modell in der Galerie rechts anklicken und „Textur auftragen …“ wählen, oder in Schritt 1 eine Datei wählen.",
+                    "Right-click a model in the gallery and choose “Apply texture …”, or choose a file in step 1.",
+                )
                 .into(),
-            },
-        ];
-        if matches!(self.tool, Tool::Fill | Tool::Brush) {
-            first.push(Node::Radio {
-                id: "effect".into(),
-                options: vec![
-                    choice("exclude", tr("keine Textur", "no texture")),
-                    choice("include", tr("nur hier Textur", "texture only here")),
-                ],
-                selected: if self.include { "include" } else { "exclude" }.into(),
             });
-        }
-        nodes.push(Node::row(first));
-        let mut second = Vec::new();
-        if self.tool == Tool::Brush {
-            second.push(Node::Label { text: tr("Radius", "Radius").into(), style: TextStyle::Body });
-            second.push(number("brush", self.brush_radius(), 0.2, 100.0, 0.5, Unit::Mm, 1));
-            second.push(Node::Label { text: tr("Härte", "Hardness").into(), style: TextStyle::Body });
-            second.push(number("hardness", self.hardness, 0.0, 100.0, 10.0, Unit::Percent, 0));
-        }
-        second.extend([
-            Node::Button {
-                id: "undo".into(),
-                label: tr("Rückgängig", "Undo").into(),
-                primary: false,
-                enabled: strokes > 0,
-            },
-            Node::Button {
-                id: "redo".into(),
-                label: tr("Wiederholen", "Redo").into(),
-                primary: false,
-                enabled: !self.undone.is_empty(),
-            },
-            Node::Button {
-                id: "clear_marks".into(),
-                label: tr("Alle Markierungen löschen", "Clear all marks").into(),
-                primary: false,
-                enabled: strokes > 0,
-            },
-        ]);
-        if turned {
-            second.push(Node::Button {
-                id: "upright".into(),
-                label: tr("Wie in der Datei hinstellen", "Stand as in the file").into(),
+            return Node::column(children);
+        };
+        children.extend(self.toolbar());
+        // The model without its texture, and the notes in one line (their whole text on a
+        // click, and in step 4).
+        let notes = self.view.warnings.len();
+        let mut line = vec![Node::Button {
+            id: "plain".into(),
+            label: if self.plain { tr("Mit Textur", "With texture") } else { tr("Ohne Textur", "Without texture") }
+                .into(),
+            primary: false,
+            enabled: true,
+        }];
+        if notes > 0 {
+            line.push(Node::Button {
+                id: "notes".into(),
+                label: tf!("⚠ {} Hinweise", "⚠ {} notes", notes),
                 primary: false,
                 enabled: true,
             });
         }
-        nodes.push(Node::row(second));
+        if let Some((_, fraction, message)) = &self.view.running {
+            line.push(Node::Progress {
+                fraction: Some(*fraction),
+                text: Some(tf!("Vorschau: {}", "Preview: {}", message)),
+            });
+        } else {
+            line.push(Node::Label {
+                text: tr(
+                    "Die Vorschau ist gröber als die fertige Datei.",
+                    "The preview is coarser than the finished file.",
+                )
+                .into(),
+                style: TextStyle::Weak,
+            });
+        }
+        children.push(Node::row(line));
+        if self.show_notes {
+            for warning in &self.view.warnings {
+                children.push(Node::Notice { level: Level::Warn, text: warning.clone() });
+            }
+        }
+        if let Some(error) = &self.view.failed {
+            children.push(Node::Notice { level: Level::Error, text: error.clone() });
+        }
+        match &self.view.shown {
+            Some(shown) => children.push(self.mesh_view(shown)),
+            None => children.push(Node::Progress {
+                fraction: None,
+                text: Some(tr("Modell wird geladen …", "Loading the model …").into()),
+            }),
+        }
+        Node::column(children)
+    }
+
+    /// The 3D view, painted on as the tool in hand says.
+    fn mesh_view(&self, shown: &str) -> Node {
+        let stamping = self.tool == Tool::Off && self.recipe().mapping == MappingChoice::Stamp;
+        let tint = Some(if self.include { INCLUDED } else { LEFT_OUT }.to_owned());
+        let paint = match self.tool {
+            // The surface a click would mark lights up first (Meshgrove 0.15.0 on).
+            Tool::Fill => Some(MeshPaint {
+                tool: PaintTool::Click,
+                tint,
+                surface_degrees: Some(crate::work::FILL_DEGREES),
+                ..MeshPaint::default()
+            }),
+            Tool::Brush => {
+                Some(MeshPaint { tool: PaintTool::Brush, radius_mm: self.brush_radius(), tint, ..MeshPaint::default() })
+            }
+            Tool::Lay => Some(MeshPaint { tool: PaintTool::Click, ..MeshPaint::default() }),
+            Tool::Off if stamping => Some(MeshPaint { tool: PaintTool::Click, ..MeshPaint::default() }),
+            Tool::Off => None,
+        };
+        // While a tool is in hand, what gets no texture shows in colour.
+        let marking = matches!(self.tool, Tool::Fill | Tool::Brush);
+        let overlay = self.view.marks.as_ref().filter(|_| marking).map(|marks| MeshOverlay {
+            key: marks.clone(),
+            revision: self.view.marks_revision,
+            palette: vec!["#00000000".into(), format!("{LEFT_OUT}b0")],
+        });
+        Node::MeshView {
+            id: "view".into(),
+            key: shown.to_owned(),
+            revision: self.view.revision,
+            height: None,
+            bed: self.host.bed,
+            frame: None,
+            paint,
+            overlay,
+        }
+    }
+
+    /// The tools over the preview: what the left mouse button does, undo and redo, and the
+    /// model without its texture. A line under them says how the tool in hand works.
+    fn toolbar(&self) -> Vec<Node> {
+        let source = self.sources.get(self.selected);
+        let strokes = source.map_or(0, |source| source.strokes.len());
+        // A project's objects stand where the slicer put them; one mesh can be laid down here.
+        let one_mesh = source.is_some_and(|source| source.parts.is_empty());
+        let choice = |value: &str, label: &str| Choice { value: value.into(), label: label.into() };
+        let tools = Node::Radio {
+            id: "tool".into(),
+            options: vec![
+                choice("off", tr("↻ Drehen", "↻ Turn")),
+                choice("fill", tr("Fläche markieren", "Mark a surface")),
+                choice("brush", tr("Pinsel", "Brush")),
+                choice("lay", tr("Auf Fläche legen", "Lay on a face")),
+            ],
+            selected: match self.tool {
+                Tool::Off => "off",
+                Tool::Fill => "fill",
+                Tool::Brush => "brush",
+                Tool::Lay => "lay",
+            }
+            .into(),
+        };
+        let button = |id: &str, label: &str, enabled: bool| Node::Button {
+            id: id.into(),
+            label: label.into(),
+            primary: false,
+            enabled,
+        };
+        let mut nodes = vec![Node::row(vec![
+            tools,
+            button("undo", tr("↶ Rückgängig", "↶ Undo"), strokes > 0),
+            button("redo", tr("↷ Wiederholen", "↷ Redo"), !self.undone.is_empty()),
+        ])];
         let hint = match self.tool {
             Tool::Fill => tr(
-                "Ein Klick markiert eine ganze glatte Fläche bis zur nächsten scharfen Kante. Umschalt+Klick nimmt die Markierung zurück, auch eine automatische (innen/außen). Orange bekommt keine Textur. Rechte Taste dreht.",
-                "A click marks a whole smooth surface up to the next sharp edge. Shift+click takes the mark back, also one set by itself (inside/outside). Orange gets no texture. The right button turns.",
+                "Die Fläche unter dem Zeiger leuchtet auf; ein Klick markiert sie bis zur nächsten scharfen Kante. Umschalt+Klick nimmt die Markierung zurück. Orange bekommt keine Textur. Rechte Taste dreht.",
+                "The surface under the pointer lights up; a click marks it up to the next sharp edge. Shift+click takes the mark back. Orange gets no texture. The right button turns.",
             ),
             Tool::Brush => tr(
                 "Ziehen malt, Umschalt beim Drücken radiert Pinselstriche. Orange bekommt keine Textur. Rechte Taste dreht, mittlere verschiebt, das Rad zoomt.",
@@ -1079,11 +1091,59 @@ impl PanelState {
         nodes
     }
 
-    fn settings_part(&self) -> Node {
-        let r = self.recipe();
-        let row = |label: &str, node: Node| FormRow { label: label.into(), node };
-        // Four tabs, as in Bingrove's panel; each gathers its nodes in `children` in turn.
+    /// Right: the four steps, one at a time, with Back and Next under each.
+    fn steps(&self) -> Node {
+        let current = self.tab.min(STEP_MAKE);
+        let names = [tr("Modell", "Model"), tr("Textur", "Texture"), tr("Wo", "Where"), tr("Erzeugen", "Make")];
+        // Reached steps carry a tick, the one in front its number, as in Bingrove.
+        let label = |i: usize| {
+            if i <= self.reached.max(current) && i != current {
+                format!("✔ {}", names[i])
+            } else {
+                format!("{} {}", i + 1, names[i])
+            }
+        };
+        let step = |i: usize, mut children: Vec<Node>| {
+            let mut nav = Vec::new();
+            if i > STEP_MODEL {
+                nav.push(Node::Button {
+                    id: "step_back".into(),
+                    label: tr("← Zurück", "← Back").into(),
+                    primary: false,
+                    enabled: true,
+                });
+            }
+            if i < STEP_MAKE {
+                nav.push(Node::Button {
+                    id: "step_next".into(),
+                    label: tf!("Weiter: {} →", "Next: {} →", names[i + 1]),
+                    primary: false,
+                    enabled: !self.sources.is_empty(),
+                });
+            }
+            children = vec![Node::Scroll { max_height: None, children: std::mem::take(&mut children) }];
+            if !nav.is_empty() {
+                children.push(Node::Separator);
+                children.push(Node::row(nav));
+            }
+            Tab { label: label(i), children }
+        };
+        Node::Tabs {
+            id: "tabs".into(),
+            selected: current,
+            tabs: vec![
+                step(STEP_MODEL, self.model_step()),
+                step(STEP_TEXTURE, self.texture_step()),
+                step(STEP_WHERE, self.where_step()),
+                step(STEP_MAKE, self.make_step()),
+            ],
+        }
+    }
+
+    /// Step 1: the models, adding more, and the parts of a project.
+    fn model_step(&self) -> Vec<Node> {
         let mut children = Vec::new();
+        section(&mut children, tr("Modelle", "Models"));
         if !self.sources.is_empty() {
             children.push(Node::Table {
                 id: "sources".into(),
@@ -1095,13 +1155,13 @@ impl PanelState {
                     .map(|(i, s)| TableRow { id: i.to_string(), cells: vec![s.name.clone()] })
                     .collect(),
                 selected: Some(self.selected.to_string()),
-                max_height: Some(120.0),
+                max_height: Some(160.0),
             });
         }
         children.push(Node::row(vec![
             Node::Button {
                 id: "pick".into(),
-                label: tr("Datei wählen …", "Choose a file …").into(),
+                label: tr("+ Modell wählen …", "+ Add a model …").into(),
                 primary: false,
                 enabled: true,
             },
@@ -1120,7 +1180,7 @@ impl PanelState {
             enabled: true,
         });
         if self.nothing_found {
-            // Said right below the field: the panel's messages stand far down, out of sight.
+            // Said right below the field.
             children.push(Node::Label {
                 text: tf!("Nichts gefunden für „{}“", "Nothing found for \"{}\"", self.search),
                 style: TextStyle::Small,
@@ -1143,42 +1203,80 @@ impl PanelState {
                 selected: None,
                 max_height: Some(140.0),
             });
-        }
-
-        if let Some(source) = self.sources.get(self.selected).filter(|s| s.parts.len() > 1) {
-            let mut boxes = vec![Node::Label {
+        } else {
+            children.push(Node::Label {
                 text: tr(
-                    "Nur die angehakten Teile bekommen die Textur; als 3MF bleibt der Rest der Datei, wie er ist.",
-                    "Only the ticked parts get the texture; as 3MF the rest of the file stays as it is.",
+                    "Mehrere Modelle bekommen dieselbe Textur, eins nach dem anderen.",
+                    "Several models get the same texture, one after the other.",
                 )
                 .into(),
                 style: TextStyle::Small,
-            }];
-            boxes.extend(source.parts.iter().enumerate().map(|(i, part)| Node::Checkbox {
-                id: format!("part:{i}"),
-                label: tf!("{} ({} Dreiecke)", "{} ({} triangles)", part.name, lang::count(part.triangles as usize)),
-                checked: !source.skipped.contains(&part.token),
-                enabled: true,
-            }));
-            children.push(Node::Group { title: Some(tr("Teile", "Parts").into()), collapsible: true, children: boxes });
+            });
         }
+        if let Some(source) = self.sources.get(self.selected) {
+            if source.turned.is_some() {
+                section(&mut children, tr("Wie es liegt", "How it lies"));
+                children.push(Node::row(vec![
+                    Node::Label {
+                        text: tr("Gedreht mit „Auf Fläche legen“", "Turned with “Lay on a face”").into(),
+                        style: TextStyle::Body,
+                    },
+                    Node::Button {
+                        id: "upright".into(),
+                        label: tr("Wie in der Datei hinstellen", "Stand as in the file").into(),
+                        primary: false,
+                        enabled: true,
+                    },
+                ]));
+            }
+            if source.parts.len() > 1 {
+                section(&mut children, tr("Teile", "Parts"));
+                children.push(Node::Label {
+                    text: tr(
+                        "Nur die angehakten Teile bekommen die Textur; als 3MF bleibt der Rest der Datei, wie er ist.",
+                        "Only the ticked parts get the texture; as 3MF the rest of the file stays as it is.",
+                    )
+                    .into(),
+                    style: TextStyle::Small,
+                });
+                children.extend(source.parts.iter().enumerate().map(|(i, part)| Node::Checkbox {
+                    id: format!("part:{i}"),
+                    label: tf!(
+                        "{} ({} Dreiecke)",
+                        "{} ({} triangles)",
+                        part.name,
+                        lang::count(part.triangles as usize)
+                    ),
+                    checked: !source.skipped.contains(&part.token),
+                    enabled: true,
+                }));
+            }
+        }
+        children
+    }
 
-        let models = std::mem::take(&mut children);
-        children.push(Node::heading(tr("Ebenen", "Layers")));
+    /// Step 2: the layers, the texture of the one in front, and its size.
+    fn texture_step(&self) -> Vec<Node> {
+        let r = self.recipe();
+        let row = |label: &str, node: Node| FormRow { label: label.into(), node };
+        let mut children = Vec::new();
         let active = self.active.min(self.layers.len() - 1);
-        children.push(Node::Radio {
-            id: "layer".into(),
-            options: self
-                .layers
-                .iter()
-                .enumerate()
-                .map(|(i, layer)| Choice {
-                    value: i.to_string(),
-                    label: format!("{} · {}", i + 1, crate::textures::name(&layer.texture)),
-                })
-                .collect(),
-            selected: active.to_string(),
-        });
+        if self.layers.len() > 1 {
+            section(&mut children, tr("Ebenen", "Layers"));
+            children.push(Node::Radio {
+                id: "layer".into(),
+                options: self
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, layer)| Choice {
+                        value: i.to_string(),
+                        label: format!("{} · {}", i + 1, crate::textures::name(&layer.texture)),
+                    })
+                    .collect(),
+                selected: active.to_string(),
+            });
+        }
         children.push(Node::row(vec![
             Node::Button {
                 id: "add_layer".into(),
@@ -1192,29 +1290,30 @@ impl PanelState {
                 primary: false,
                 enabled: self.layers.len() > 1,
             },
+            Node::Label {
+                text: tr(
+                    "bis zu vier, jede mit eigener Textur und eigenem Ort",
+                    "up to four, each with its own texture and place",
+                )
+                .into(),
+                style: TextStyle::Small,
+            },
         ]));
-        if active > 0 {
-            children.push(Node::Radio {
-                id: "layer_blend".into(),
-                options: vec![
-                    Choice {
-                        value: "cover".into(),
-                        label: tr("verdeckt die Ebenen darunter", "covers the layers below").into(),
-                    },
-                    Choice { value: "add".into(), label: tr("kommt zu ihnen dazu", "is added to them").into() },
-                ],
-                selected: if r.add { "add" } else { "cover" }.into(),
-            });
-        }
 
-        children.push(Node::Separator);
+        section(
+            &mut children,
+            &if self.layers.len() > 1 {
+                tf!("Ebene {} · Textur", "Layer {} · Texture", active + 1)
+            } else {
+                tr("Textur", "Texture").to_owned()
+            },
+        );
         use crate::textures::Group;
         let group = if self.group.is_empty() { Group::of(&r.texture) } else { Group::from_id(&self.group) };
-        children.push(Node::Select {
+        children.push(Node::Radio {
             id: "group".into(),
-            options: Group::ALL.iter().map(|g| Choice { value: g.id().into(), label: g.label().into() }).collect(),
+            options: Group::ALL.iter().map(|g| Choice { value: g.id().into(), label: g.short().into() }).collect(),
             selected: group.id().into(),
-            enabled: true,
         });
         let tiles: Vec<Node> = group
             .textures()
@@ -1223,41 +1322,34 @@ impl PanelState {
                 Some(Node::Image {
                     data: crate::thumbs::of(id)?,
                     mime: "image/png".into(),
-                    width: Some(72.0),
+                    width: Some(64.0),
                     alt: Some(name.clone()),
                     id: Some(format!("texture:{id}")),
                     selected: r.texture == *id,
                 })
             })
             .collect();
-        if tiles.is_empty() && group == Group::Favourites {
+        if tiles.is_empty() {
             children.push(Node::Label {
-                text: tr(
-                    "Noch keine Favoriten: der Stern unter einer Textur merkt sie hier vor.",
-                    "No favourites yet: the star below a texture keeps it here.",
-                )
+                text: match group {
+                    Group::Favourites => tr(
+                        "Noch keine Favoriten: der Stern unter einer Textur merkt sie hier vor.",
+                        "No favourites yet: the star below a texture keeps it here.",
+                    ),
+                    _ => tr(
+                        "Noch keine eigenen Bilder: „Eigenes Bild …“ wählt eins.",
+                        "No pictures of your own yet: “Own picture …” picks one.",
+                    ),
+                }
                 .into(),
                 style: TextStyle::Weak,
             });
-        }
-        if tiles.is_empty() && group == Group::Own {
-            children.push(Node::Label {
-                text: tr(
-                    "Noch keine eigenen Bilder: „Eigenes Bild …“ wählt eins.",
-                    "No pictures of your own yet: “Own picture …” picks one.",
-                )
-                .into(),
-                style: TextStyle::Weak,
-            });
-        }
-        // One row: Meshgrove wraps it to the width the panel has, so no tile is cut off in a
-        // narrow window.
-        if !tiles.is_empty() {
+        } else {
+            // One row: Meshgrove wraps it to the width the panel has.
             children.push(Node::row(tiles));
         }
         let own = r.texture.starts_with(crate::textures::OWN);
-        let credit = crate::textures::credit(&r.texture);
-        children.push(Node::row(vec![
+        let mut named = vec![
             Node::Label { text: crate::textures::name(&r.texture), style: TextStyle::Strong },
             Node::Button {
                 id: "star".into(),
@@ -1272,19 +1364,84 @@ impl PanelState {
             },
             Node::Button {
                 id: "own".into(),
-                label: tr("Eigenes Bild …", "Own picture …").into(),
+                label: tr("+ Eigenes Bild …", "+ Own picture …").into(),
                 primary: false,
                 enabled: true,
             },
-            Node::Button { id: "forget".into(), label: tr("Entfernen", "Remove").into(), primary: false, enabled: own },
-        ]));
-        if let Some(credit) = credit {
+        ];
+        // Only a picture of one's own can be taken out again.
+        if own {
+            named.push(Node::Button {
+                id: "forget".into(),
+                label: tr("Entfernen", "Remove").into(),
+                primary: false,
+                enabled: true,
+            });
+        }
+        children.push(Node::row(named));
+        if let Some(credit) = crate::textures::credit(&r.texture) {
             children.push(Node::Label { text: credit.into(), style: TextStyle::Small });
         }
 
-        children.push(Node::Form {
-            id: "how".into(),
-            rows: vec![
+        section(&mut children, tr("Größe", "Size"));
+        let mut rows = vec![
+            row(
+                tr("Kachel × Tiefe", "Tile × depth"),
+                Node::row(vec![
+                    number("tile", r.tile, 0.2, 200.0, 0.5, Unit::Mm, 1),
+                    Node::Label { text: "×".into(), style: TextStyle::Body },
+                    number("depth", r.depth, 0.0, 20.0, 0.1, Unit::Mm, 2),
+                ]),
+            ),
+            row(
+                tr("Richtung", "Direction"),
+                Node::Radio {
+                    id: "relief".into(),
+                    options: choices(&ReliefChoice::ALL, ReliefChoice::id, ReliefChoice::label),
+                    selected: r.relief.id().into(),
+                },
+            ),
+        ];
+        if active > 0 {
+            rows.push(row(
+                &tf!("Mit Ebene {}", "With layer {}", active),
+                Node::Radio {
+                    id: "layer_blend".into(),
+                    options: vec![
+                        Choice { value: "cover".into(), label: tr("Deckt sie ab", "Covers it").into() },
+                        Choice { value: "add".into(), label: tr("Kommt dazu", "Is added").into() },
+                    ],
+                    selected: if r.add { "add" } else { "cover" }.into(),
+                },
+            ));
+        }
+        children.push(Node::Form { id: "size".into(), rows, submit: None });
+        if r.mapping == MappingChoice::Stamp {
+            children.push(Node::Label {
+                text: tr(
+                    "Der Stempel: ein Klick aufs Modell (mit „Drehen“) setzt ihn.",
+                    "The stamp: a click on the model (with “Turn”) puts it.",
+                )
+                .into(),
+                style: TextStyle::Small,
+            });
+            if r.stamp.is_some() {
+                children.push(Node::button("unstamp", tr("Stempel entfernen", "Remove the stamp")));
+            }
+        }
+
+        // The rarer settings fold away, with what they are set to in one line.
+        let more_label = tf!(
+            "{} Mehr: {}, Drehung {}°, Glätten {} %",
+            "{} More: {}, rotation {}°, smoothing {} %",
+            if self.more { "▾" } else { "▸" },
+            r.mapping.label(),
+            lang::number(r.rotation, 0),
+            lang::number(r.smooth, 1)
+        );
+        children.push(Node::Button { id: "more".into(), label: more_label, primary: false, enabled: true });
+        if self.more {
+            let mut rows = vec![
                 row(
                     tr("Auftragen", "Laid on"),
                     Node::Select {
@@ -1294,88 +1451,165 @@ impl PanelState {
                         enabled: true,
                     },
                 ),
-                row(tr("Kachelgröße", "Tile size"), number("tile", r.tile, 0.2, 200.0, 0.5, Unit::Mm, 1)),
-                row(tr("Tiefe", "Depth"), number("depth", r.depth, 0.0, 20.0, 0.1, Unit::Mm, 2)),
-                row(
-                    tr("Richtung", "Direction"),
-                    Node::Radio {
-                        id: "relief".into(),
-                        options: choices(&ReliefChoice::ALL, ReliefChoice::id, ReliefChoice::label),
-                        selected: r.relief.id().into(),
-                    },
-                ),
                 row(tr("Drehung", "Rotation"), number("rotation", r.rotation, -360.0, 360.0, 15.0, Unit::Degrees, 0)),
                 row(tr("Glätten", "Smoothing"), number("smooth", r.smooth, 0.0, 25.0, 0.5, Unit::Percent, 1)),
-                row(
+            ];
+            // Only where faces of several directions meet is there an edge to blend.
+            if r.mapping.blends() {
+                rows.push(row(
                     tr("Übergang an Kanten", "Blend at edges"),
-                    Node::NumberInput {
-                        id: "blend".into(),
-                        value: f64::from(r.blend),
-                        min: Some(0.0),
-                        max: Some(100.0),
-                        step: Some(5.0),
-                        unit: Unit::Percent,
-                        decimals: Some(0),
-                        enabled: r.mapping.blends(),
-                    },
-                ),
-                row(
-                    "",
-                    Node::Checkbox {
-                        id: "invert".into(),
-                        label: tr("Hoch und tief tauschen", "Swap high and low").into(),
-                        checked: r.invert,
-                        enabled: true,
-                    },
-                ),
-            ],
-            submit: None,
-        });
+                    number("blend", r.blend, 0.0, 100.0, 5.0, Unit::Percent, 0),
+                ));
+            }
+            rows.push(row(
+                "",
+                Node::Checkbox {
+                    id: "invert".into(),
+                    label: tr("Hoch und tief tauschen", "Swap high and low").into(),
+                    checked: r.invert,
+                    enabled: true,
+                },
+            ));
+            children.push(Node::Form { id: "more_form".into(), rows, submit: None });
+        }
+        children
+    }
 
-        let texture = std::mem::take(&mut children);
-        children.push(Node::Radio {
-            id: "place".into(),
-            options: choices(&Place::ALL, Place::id, Place::label),
-            selected: r.place.id().into(),
-        });
-        children.push(Node::Checkbox {
-            id: "only_marked".into(),
-            label: tr(
-                "Nur auf Flächen, die ich markiere (Werkzeuge unter der Vorschau)",
-                "Only on surfaces I mark (tools below the preview)",
-            )
-            .into(),
-            checked: r.only_marked,
-            enabled: true,
-        });
+    /// Step 3: where the layer in front goes, and marking by hand.
+    fn where_step(&self) -> Vec<Node> {
+        let r = self.recipe();
+        let row = |label: &str, node: Node| FormRow { label: label.into(), node };
+        let mut children = Vec::new();
+        let active = self.active.min(self.layers.len() - 1);
+        if self.layers.len() > 1 {
+            children.push(Node::Radio {
+                id: "layer".into(),
+                options: self
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, layer)| Choice {
+                        value: i.to_string(),
+                        label: format!("{} · {}", i + 1, crate::textures::name(&layer.texture)),
+                    })
+                    .collect(),
+                selected: active.to_string(),
+            });
+        }
+        section(
+            &mut children,
+            &if self.layers.len() > 1 {
+                tf!("Wohin Ebene {} kommt", "Where layer {} goes", active + 1)
+            } else {
+                tr("Wohin die Textur kommt", "Where the texture goes").to_owned()
+            },
+        );
+        let mut rows = vec![row(
+            tr("Flächen", "Surfaces"),
+            Node::Radio {
+                id: "place".into(),
+                options: choices(&Place::ALL, Place::id, Place::label),
+                selected: r.place.id().into(),
+            },
+        )];
         if r.place != Place::All {
+            rows.push(row(
+                "",
+                Node::Label {
+                    text: tr(
+                        "Innen ist, was über einen Hohlraum auf eine andere Wand blickt (Bohrungen, Becher). Rillen außen zählen auch dazu.",
+                        "Inside is what looks across a hollow at another wall (bores, cups). Grooves on the outside count as well.",
+                    )
+                    .into(),
+                    style: TextStyle::Small,
+                },
+            ));
+        }
+        rows.push(row(
+            "",
+            Node::Checkbox {
+                id: "only_marked".into(),
+                label: tr("Nur auf Flächen, die ich markiere", "Only on surfaces I mark").into(),
+                checked: r.only_marked,
+                enabled: true,
+            },
+        ));
+        rows.push(row(
+            tr("Unten glatt bis", "Bottom smooth up to"),
+            number("bottom", r.bottom, 0.0, 90.0, 5.0, Unit::Degrees, 0),
+        ));
+        rows.push(row(
+            tr("Oben glatt bis", "Top smooth up to"),
+            number("top", r.top, 0.0, 90.0, 5.0, Unit::Degrees, 0),
+        ));
+        rows.push(row(
+            "",
+            Node::Label {
+                text: tr(
+                    "So flache Flächen bleiben glatt: die Unterseite druckt sauber aufs Bett.",
+                    "Faces this flat stay smooth: the bottom prints clean on the bed.",
+                )
+                .into(),
+                style: TextStyle::Small,
+            },
+        ));
+        children.push(Node::Form { id: "where".into(), rows, submit: None });
+
+        section(&mut children, tr("Von Hand", "By hand"));
+        let strokes = self.sources.get(self.selected).map_or(0, |source| source.strokes.len());
+        let mut rows = vec![row(
+            tr("Markiert heißt", "Marked means"),
+            Node::Radio {
+                id: "effect".into(),
+                options: vec![
+                    Choice { value: "exclude".into(), label: tr("keine Textur", "no texture").into() },
+                    Choice { value: "include".into(), label: tr("nur hier Textur", "texture only here").into() },
+                ],
+                selected: if self.include { "include" } else { "exclude" }.into(),
+            },
+        )];
+        if self.tool == Tool::Brush {
+            rows.push(row(
+                tr("Größe × Härte", "Size × hardness"),
+                Node::row(vec![
+                    number("brush", self.brush_radius(), 0.2, 100.0, 0.5, Unit::Mm, 1),
+                    Node::Label { text: "×".into(), style: TextStyle::Body },
+                    number("hardness", self.hardness, 0.0, 100.0, 10.0, Unit::Percent, 0),
+                ]),
+            ));
+        }
+        rows.push(row(
+            tr("Markierungen", "Marks"),
+            Node::row(vec![
+                Node::Label { text: tf!("{} Striche", "{} strokes", strokes), style: TextStyle::Body },
+                Node::Button {
+                    id: "clear_marks".into(),
+                    label: tr("Alle löschen", "Clear all").into(),
+                    primary: false,
+                    enabled: strokes > 0,
+                },
+            ]),
+        ));
+        children.push(Node::Form { id: "hand".into(), rows, submit: None });
+        if !matches!(self.tool, Tool::Fill | Tool::Brush) {
             children.push(Node::Label {
                 text: tr(
-                    "Innen ist, was über einen Hohlraum auf eine andere Wand blickt (Bohrungen, Becher). Rillen außen zählen auch dazu.",
-                    "Inside is what looks across a hollow at another wall (bores, cups). Grooves on the outside count as well.",
+                    "Zum Markieren „Fläche markieren“ oder „Pinsel“ über der Vorschau wählen.",
+                    "To mark, choose “Mark a surface” or “Brush” above the preview.",
                 )
                 .into(),
                 style: TextStyle::Small,
             });
         }
-        children.push(Node::Form {
-            id: "where".into(),
-            rows: vec![
-                row(
-                    tr("Unterseite frei bis", "Bottom smooth up to"),
-                    number("bottom", r.bottom, 0.0, 90.0, 5.0, Unit::Degrees, 0),
-                ),
-                row(
-                    tr("Oberseite frei bis", "Top smooth up to"),
-                    number("top", r.top, 0.0, 90.0, 5.0, Unit::Degrees, 0),
-                ),
-            ],
-            submit: None,
-        });
+        children
+    }
 
-        let place = std::mem::take(&mut children);
-
-        // The file: how fine, which format, and a print list for what is made.
+    /// Step 4: the file, the print list, and the notes in full.
+    fn make_step(&self) -> Vec<Node> {
+        let r = self.recipe();
+        let row = |label: &str, node: Node| FormRow { label: label.into(), node };
+        let mut children = Vec::new();
+        section(&mut children, tr("Datei", "File"));
         let mut rows = vec![
             row(
                 tr("Qualität", "Quality"),
@@ -1383,6 +1617,17 @@ impl PanelState {
                     id: "quality".into(),
                     options: choices(&QualityChoice::ALL, QualityChoice::id, QualityChoice::label),
                     selected: r.quality.id().into(),
+                },
+            ),
+            row(
+                "",
+                Node::Label {
+                    text: tf!(
+                        "Für eine Düse von {} mm (der Drucker in Meshgrove)",
+                        "For a {} mm nozzle (the printer in Meshgrove)",
+                        lang::number(self.host.nozzle, 2)
+                    ),
+                    style: TextStyle::Small,
                 },
             ),
             row(
@@ -1409,7 +1654,7 @@ impl PanelState {
         // Which list: asked only when one is wanted.
         if self.to_list {
             rows.push(row(
-                tr("Name der Liste", "Name of the list"),
+                tr("Liste", "List"),
                 Node::TextInput {
                     id: "list_name".into(),
                     value: self.list_name.clone(),
@@ -1418,61 +1663,94 @@ impl PanelState {
                     enabled: true,
                 },
             ));
+            rows.push(row(
+                "",
+                Node::Label {
+                    text: tr(
+                        "Gibt es keine Liste mit diesem Namen, legt Meshgrove sie an.",
+                        "If there is no list of that name, Meshgrove makes it.",
+                    )
+                    .into(),
+                    style: TextStyle::Small,
+                },
+            ));
         }
-        let mut file = vec![Node::Form { id: "file".into(), rows, submit: None }];
-        if self.to_list {
-            file.push(Node::Label {
-                text: tr(
-                    "Gibt es eine Druckliste mit diesem Namen, kommt das Modell dazu; sonst legt Meshgrove sie an.",
-                    "A print list of that name gets the model added; if there is none, Meshgrove makes it.",
-                )
-                .into(),
-                style: TextStyle::Small,
-            });
+        children.push(Node::Form { id: "file".into(), rows, submit: None });
+        if !self.view.warnings.is_empty() {
+            section(&mut children, tr("Hinweise", "Notes"));
+            for warning in &self.view.warnings {
+                children.push(Node::Notice { level: Level::Warn, text: warning.clone() });
+            }
         }
-        file.push(Node::Label {
-            text: tf!(
-                "Düse {} mm (vom Drucker in Meshgrove)",
-                "Nozzle {} mm (from the printer in Meshgrove)",
-                lang::number(self.host.nozzle, 2)
-            ),
-            style: TextStyle::Weak,
-        });
-
-        // The button stands on top, above the tabs, and does not scroll away.
-        let count = self.sources.len();
-        let label = match count {
-            0 | 1 => tr("Textur auftragen", "Apply texture").to_owned(),
-            n => tf!("Auf alle {} Modelle auftragen", "Apply to all {} models", n),
-        };
-        let button = if self.batch.current.is_some() {
-            // It turns into "cancel" while files are made.
-            Node::Button { id: "cancel".into(), label: tr("Abbrechen", "Cancel").into(), primary: false, enabled: true }
-        } else {
-            Node::Button { id: "apply".into(), label, primary: true, enabled: count > 0 }
-        };
-        let tab = |label: String, children: Vec<Node>| Tab {
-            label,
-            children: vec![Node::Scroll { max_height: None, children }],
-        };
-        let models_label = match count {
-            0 | 1 => tr("Modell", "Model").to_owned(),
-            n => tf!("Modelle ({})", "Models ({})", n),
-        };
-        Node::column(vec![
-            Node::row(vec![button]),
-            Node::Tabs {
-                id: "tabs".into(),
-                selected: self.tab.min(3),
-                tabs: vec![
-                    tab(tr("Textur", "Texture").into(), texture),
-                    tab(tr("Wohin", "Where").into(), place),
-                    tab(models_label, models),
-                    tab(tr("Datei", "File").into(), file),
-                ],
-            },
-        ])
+        children
     }
+
+    /// The bar along the bottom: in one line what will be made, and the button that makes it;
+    /// while files are made, how far it is and Cancel.
+    fn bar(&self) -> Node {
+        let mut line = Vec::new();
+        if let Some((i, fraction, message)) = &self.batch.current {
+            let left = self.batch.queue.len();
+            let name = self.sources.get(*i).map_or("", |s| s.name.as_str());
+            line.push(Node::Button {
+                id: "cancel".into(),
+                label: tr("Abbrechen", "Cancel").into(),
+                primary: false,
+                enabled: true,
+            });
+            line.push(Node::Progress {
+                fraction: Some(*fraction),
+                text: Some(tf!("{}: {} (noch {})", "{}: {} ({} more)", name, message, left)),
+            });
+        } else {
+            let label = match self.sources.len() {
+                0 | 1 => tr("Textur auftragen", "Apply texture").to_owned(),
+                n => tf!("Auf alle {} Modelle auftragen", "Apply to all {} models", n),
+            };
+            line.push(Node::Button { id: "apply".into(), label, primary: true, enabled: !self.sources.is_empty() });
+        }
+        // The button first, where the eye starts; what it will make beside it.
+        line.push(Node::Label { text: self.summary(), style: TextStyle::Small });
+        Node::row(line)
+    }
+
+    /// What will be made, in one line: the model, the layers, the file.
+    fn summary(&self) -> String {
+        let r = self.recipe();
+        let model = match self.sources.len() {
+            0 => tr("Noch kein Modell", "No model yet").to_owned(),
+            1 => self.sources[0].name.clone(),
+            n => tf!("{} Modelle", "{} models", n),
+        };
+        let layers = if self.layers.len() > 1 {
+            let names: Vec<String> = self.layers.iter().map(|l| crate::textures::name(&l.texture)).collect();
+            tf!("{} Ebenen: {}", "{} layers: {}", self.layers.len(), names.join(", "))
+        } else {
+            format!(
+                "{} {} × {} mm · {}",
+                crate::textures::name(&r.texture),
+                lang::number(r.tile, 1),
+                lang::number(r.depth, 2),
+                r.place.label().to_lowercase()
+            )
+        };
+        let list = if self.to_list { tr(" → Druckliste", " → print list") } else { "" };
+        format!("{model} · {layers} · {} · {}{list}", r.quality.label(), r.format.extension().to_uppercase())
+    }
+}
+
+/// The steps, in order.
+const STEP_MODEL: usize = 0;
+const STEP_TEXTURE: usize = 1;
+const STEP_WHERE: usize = 2;
+const STEP_MAKE: usize = 3;
+
+/// A heading with a line above it, as Bingrove's sections.
+fn section(nodes: &mut Vec<Node>, title: &str) {
+    if !nodes.is_empty() {
+        nodes.push(Node::Separator);
+    }
+    nodes.push(Node::Label { text: title.into(), style: TextStyle::Strong });
 }
 
 impl GuestPanel for TexturePanel {
@@ -1485,7 +1763,7 @@ impl GuestPanel for TexturePanel {
         if state.hardness <= 0.0 && state.brush <= 0.0 {
             (state.brush, state.hardness) = (3.0, 50.0);
         }
-        state.host_changed(&guest::info());
+        state.host_changed(&crate::host_info());
         TexturePanel { state: RefCell::new(state) }
     }
 
@@ -1511,5 +1789,317 @@ impl GuestPanel for TexturePanel {
 
     fn snapshot(&self) -> String {
         guest::json(&*self.state.borrow())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    pub(super) fn open() -> TexturePanel {
+        crate::lang::set("en");
+        TexturePanel::new("texture".into(), None)
+    }
+
+    pub(super) fn view(panel: &TexturePanel) -> Value {
+        serde_json::from_str(&panel.render()).unwrap()
+    }
+
+    pub(super) fn send(panel: &TexturePanel, event: Event) -> Vec<Effect> {
+        panel.effects(event)
+    }
+
+    pub(super) fn change(panel: &TexturePanel, id: &str, value: Value) -> Vec<Effect> {
+        send(panel, Event::Changed { id: id.into(), value })
+    }
+
+    pub(super) fn click(panel: &TexturePanel, id: &str) -> Vec<Effect> {
+        send(panel, Event::Click { id: id.into() })
+    }
+
+    /// Every node of the view, depth first, hidden tabs included.
+    pub(super) fn nodes(v: &Value) -> Vec<&Value> {
+        let mut out = Vec::new();
+        let mut stack = vec![v];
+        while let Some(n) = stack.pop() {
+            out.push(n);
+            match n {
+                Value::Object(map) => stack.extend(map.values().rev()),
+                Value::Array(items) => stack.extend(items.iter().rev()),
+                _ => {}
+            }
+        }
+        out.into_iter().filter(|n| n.get("type").is_some()).collect()
+    }
+
+    pub(super) fn by_id<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
+        nodes(v).into_iter().find(|n| n["id"] == id)
+    }
+
+    /// The panel as Meshgrove opens it from a model in the gallery.
+    pub(super) fn with_model() -> TexturePanel {
+        let panel = open();
+        send(&panel, Event::ModelsOpened { ids: vec!["Lib/Airsoft/mount.stl".into()] });
+        panel
+    }
+
+    /// The labels of the step tabs, as shown.
+    fn step_labels(v: &Value) -> Vec<String> {
+        by_id(v, "tabs").unwrap()["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["label"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn selected_step(v: &Value) -> u64 {
+        by_id(v, "tabs").unwrap()["selected"].as_u64().unwrap()
+    }
+
+    /// The nodes of the step in front only.
+    fn step_nodes(v: &Value) -> Vec<&Value> {
+        let tabs = by_id(v, "tabs").unwrap();
+        let at = tabs["selected"].as_u64().unwrap() as usize;
+        nodes(&tabs["tabs"][at])
+    }
+
+    fn ids_in<'a>(list: &[&'a Value]) -> Vec<&'a str> {
+        list.iter().filter_map(|n| n["id"].as_str()).collect()
+    }
+
+    /// The bar along the bottom: the last child of the root column.
+    fn bar(v: &Value) -> &Value {
+        v["root"]["children"].as_array().unwrap().last().unwrap()
+    }
+
+    #[test]
+    fn a_model_from_the_gallery_opens_at_the_texture_step() {
+        let panel = with_model();
+        let v = view(&panel);
+        assert_eq!(selected_step(&v), STEP_TEXTURE as u64);
+        assert_eq!(step_labels(&v), ["✔ Model", "2 Texture", "3 Where", "4 Make"]);
+        // The bar says what will be made, with the button.
+        let line = bar(&v);
+        let text = line["children"][1]["text"].as_str().unwrap();
+        assert!(text.starts_with("mount.stl · Knurl 5.0 × 0.60 mm · everywhere · Normal · 3MF"), "{text}");
+        assert_eq!(line["children"][0]["id"], "apply");
+        assert_eq!(line["children"][0]["primary"], true);
+        // The tools stand over the preview, not in a step.
+        assert!(by_id(&v, "tool").is_some() && !ids_in(&step_nodes(&v)).contains(&"tool"));
+    }
+
+    #[test]
+    fn next_and_back_walk_the_steps_and_the_ticks_stay() {
+        let panel = with_model();
+        click(&panel, "step_next");
+        click(&panel, "step_next");
+        let v = view(&panel);
+        assert_eq!(selected_step(&v), STEP_MAKE as u64);
+        assert!(by_id(&v, "quality").is_some());
+        assert!(!ids_in(&step_nodes(&v)).contains(&"step_next"), "no Next in the last step");
+        click(&panel, "step_back");
+        click(&panel, "step_back");
+        click(&panel, "step_back");
+        click(&panel, "step_back");
+        let v = view(&panel);
+        assert_eq!(selected_step(&v), STEP_MODEL as u64);
+        assert!(!ids_in(&step_nodes(&v)).contains(&"step_back"), "no Back in the first step");
+        assert_eq!(step_labels(&v), ["1 Model", "✔ Texture", "✔ Where", "✔ Make"], "reached steps keep their tick");
+        // A fresh panel: only the step in front, no ticks.
+        assert_eq!(step_labels(&view(&open())), ["1 Model", "2 Texture", "3 Where", "4 Make"]);
+        // A tab clicked directly counts as well.
+        change(&panel, "tabs", json!(2));
+        assert_eq!(selected_step(&view(&panel)), 2);
+    }
+
+    #[test]
+    fn without_a_model_the_panel_says_how_to_start() {
+        let panel = open();
+        let v = view(&panel);
+        assert_eq!(selected_step(&v), STEP_MODEL as u64);
+        let next = by_id(&v, "step_next").unwrap();
+        assert_eq!(next["enabled"], false);
+        assert_eq!(bar(&v)["children"][0]["enabled"], false, "nothing to apply to");
+        assert!(
+            nodes(&v).iter().any(|n| n["type"] == "notice" && n["text"].as_str().unwrap().contains("Apply texture"))
+        );
+        assert!(by_id(&v, "view").is_none());
+    }
+
+    #[test]
+    fn the_rarer_settings_fold_away() {
+        let panel = with_model();
+        let v = view(&panel);
+        let more = by_id(&v, "more").unwrap();
+        assert!(more["label"].as_str().unwrap().starts_with("▸ More: All round"), "{more}");
+        assert!(by_id(&v, "rotation").is_none() && by_id(&v, "mapping").is_none());
+        click(&panel, "more");
+        let v = view(&panel);
+        assert!(by_id(&v, "rotation").is_some() && by_id(&v, "mapping").is_some() && by_id(&v, "invert").is_some());
+        // All round blends nothing: the setting is hidden, not greyed out. A box blends its sides.
+        assert!(by_id(&v, "blend").is_none());
+        change(&panel, "mapping", json!("cubic"));
+        assert!(by_id(&view(&panel), "blend").is_some());
+        change(&panel, "mapping", json!("xy"));
+        assert!(by_id(&view(&panel), "blend").is_none());
+        click(&panel, "more");
+        assert!(by_id(&view(&panel), "rotation").is_none(), "folded again");
+    }
+
+    #[test]
+    fn layers_show_once_there_are_two() {
+        let panel = with_model();
+        let v = view(&panel);
+        assert!(by_id(&v, "layer").is_none() && by_id(&v, "layer_blend").is_none());
+        click(&panel, "add_layer");
+        let v = view(&panel);
+        let layer = by_id(&v, "layer").unwrap();
+        assert_eq!(layer["options"].as_array().unwrap().len(), 2);
+        assert_eq!(layer["selected"], "1", "the new layer is in front");
+        assert!(by_id(&v, "layer_blend").is_some(), "with layer 1: covers it or is added");
+        let text = bar(&v)["children"][1]["text"].as_str().unwrap().to_owned();
+        assert!(text.contains("2 layers: Knurl, Hexagons"), "{text}");
+        change(&panel, "layer", json!("0"));
+        assert!(by_id(&view(&panel), "layer_blend").is_none());
+        click(&panel, "remove_layer");
+        assert!(by_id(&view(&panel), "layer").is_none());
+    }
+
+    #[test]
+    fn the_brush_settings_show_while_the_brush_is_in_hand() {
+        let panel = with_model();
+        change(&panel, "tabs", json!(STEP_WHERE));
+        assert!(by_id(&view(&panel), "brush").is_none());
+        change(&panel, "tool", json!("brush"));
+        let v = view(&panel);
+        assert!(by_id(&v, "brush").is_some() && by_id(&v, "hardness").is_some());
+        change(&panel, "tool", json!("fill"));
+        assert!(by_id(&view(&panel), "brush").is_none());
+    }
+
+    #[test]
+    fn the_notes_fold_into_one_button() {
+        let panel = with_model();
+        panel.state.borrow_mut().view.warnings = vec!["Not cleanly closed".into(), "Too steep in 4,601 places".into()];
+        let v = view(&panel);
+        let button = by_id(&v, "notes").unwrap();
+        assert_eq!(button["label"], "⚠ 2 notes");
+        let warns = |list: Vec<&Value>| list.iter().filter(|n| n["type"] == "notice" && n["level"] == "warn").count();
+        // Over the preview: the first part of the split.
+        let over = |v: &Value| warns(nodes(&v["root"]["children"][0]["first"]));
+        // In step 4 they stand in full; over the preview only when asked.
+        click(&panel, "step_next");
+        click(&panel, "step_next");
+        let v = view(&panel);
+        assert_eq!((warns(step_nodes(&v)), over(&v)), (2, 0), "in step 4");
+        change(&panel, "tabs", json!(STEP_TEXTURE));
+        let v = view(&panel);
+        assert_eq!((warns(step_nodes(&v)), over(&v)), (0, 0));
+        click(&panel, "notes");
+        assert_eq!(over(&view(&panel)), 2, "over the preview");
+    }
+
+    #[test]
+    fn while_files_are_made_the_bar_shows_how_far_and_cancel() {
+        let panel = with_model();
+        panel.state.borrow_mut().batch.current = Some((0, 0.62, "putting the texture on".into()));
+        let v = view(&panel);
+        let line = bar(&v);
+        let ids: Vec<&str> = line["children"].as_array().unwrap().iter().filter_map(|n| n["id"].as_str()).collect();
+        assert_eq!(ids, ["cancel"]);
+        assert!(line["children"].as_array().unwrap().iter().any(|n| n["type"] == "progress"));
+        click(&panel, "cancel");
+        assert_eq!(bar(&view(&panel))["children"][0]["id"], "apply");
+    }
+
+    #[test]
+    fn a_saved_state_from_before_the_steps_opens() {
+        // Texgrove 1.1 kept the tab as 0 texture, 1 where, 2 models, 3 file.
+        let old = json!({"sources": [{"reference": "Lib/a.stl", "name": "a.stl"}], "layers": [{}], "tab": 3});
+        let panel = TexturePanel::new("texture".into(), Some(old.to_string()));
+        let v = view(&panel);
+        assert!(selected_step(&v) <= STEP_MAKE as u64);
+        assert!(by_id(&v, "apply").is_some());
+    }
+
+    /// Every form keeps the tidy rules: no checkbox beside a field in a row.
+    fn tidy(v: &Value) -> Result<(), String> {
+        for n in nodes(v) {
+            if n["type"] == "row" {
+                let kinds: Vec<&str> =
+                    n["children"].as_array().unwrap().iter().filter_map(|c| c["type"].as_str()).collect();
+                if kinds.contains(&"checkbox")
+                    && kinds.iter().any(|k| ["select", "number_input", "text_input"].contains(k))
+                {
+                    return Err(format!("checkbox beside a field: {n}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A user clicking about: steps, tabs, tools, layers, settings, folding and unfolding. The
+    /// panel renders every time, keeps its numbers in range and its forms tidy.
+    #[test]
+    fn clicking_about_keeps_the_panel_whole() {
+        let mut seed = 0x51_7cc1_b727_220a_u64;
+        let mut rnd = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n.max(1) as u64) as usize
+        };
+        let clicks = [
+            "step_next",
+            "step_back",
+            "add_layer",
+            "remove_layer",
+            "more",
+            "notes",
+            "plain",
+            "undo",
+            "redo",
+            "clear_marks",
+            "upright",
+            "unstamp",
+            "texture:hexagons",
+            "texture:dots",
+        ];
+        let changes: Vec<(&str, Vec<Value>)> = vec![
+            ("tabs", (0..5).map(|i| json!(i)).collect()),
+            ("tool", ["off", "fill", "brush", "lay"].map(|t| json!(t)).to_vec()),
+            ("layer", (0..5).map(|i| json!(i.to_string())).collect()),
+            ("mapping", ["triplanar", "stamp", "xy", "cylindrical"].map(|t| json!(t)).to_vec()),
+            ("place", ["all", "outside", "inside"].map(|t| json!(t)).to_vec()),
+            ("group", ["favourites", "patterns", "nature", "hero", "own"].map(|t| json!(t)).to_vec()),
+            ("tile", vec![json!(0.0), json!(5.0), json!(1e9), json!(-3.0)]),
+            ("depth", vec![json!(0.6), json!(50.0)]),
+            ("to_list", vec![json!(true), json!(false)]),
+            ("quality", ["draft", "normal", "fine"].map(|t| json!(t)).to_vec()),
+            ("effect", ["include", "exclude"].map(|t| json!(t)).to_vec()),
+            ("layer_blend", ["add", "cover"].map(|t| json!(t)).to_vec()),
+        ];
+        for round in 0..20 {
+            let panel = if round % 4 == 0 { open() } else { with_model() };
+            for step in 0..150 {
+                if rnd(3) == 0 {
+                    click(&panel, clicks[rnd(clicks.len())]);
+                } else {
+                    let (id, values) = &changes[rnd(changes.len())];
+                    change(&panel, id, values[rnd(values.len())].clone());
+                }
+                let v = view(&panel);
+                let s = panel.state.borrow();
+                assert!(!s.layers.is_empty() && s.layers.len() <= 4, "round {round} step {step}");
+                assert!(s.active < s.layers.len(), "round {round} step {step}: active layer");
+                assert!(s.tab <= STEP_MAKE && s.reached >= s.tab, "round {round} step {step}: steps");
+                assert!(selected_step(&v) <= STEP_MAKE as u64);
+                let buttons = ids_in(&nodes(bar(&v)));
+                assert!(buttons == ["apply"] || buttons == ["cancel"], "round {round} step {step}: {buttons:?}");
+                tidy(&v).unwrap_or_else(|e| panic!("round {round} step {step}: {e}"));
+            }
+        }
     }
 }

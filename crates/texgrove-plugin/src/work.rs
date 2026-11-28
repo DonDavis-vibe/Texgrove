@@ -67,7 +67,7 @@ pub enum PaintOp {
 }
 
 /// Faces differing by no more than this many degrees count as one surface for a click.
-const FILL_DEGREES: f32 = 30.0;
+pub(crate) const FILL_DEGREES: f32 = 30.0;
 
 const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 

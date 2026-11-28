@@ -116,6 +116,17 @@ impl Group {
         }
     }
 
+    /// The name in a row of buttons, short.
+    pub fn short(self) -> &'static str {
+        match self {
+            Group::Favourites => "★",
+            Group::Patterns => tr("Muster", "Patterns"),
+            Group::Nature => tr("Natur", "Nature"),
+            Group::Hero => "Hero",
+            Group::Own => tr("Eigene", "Yours"),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Group::Favourites => tr("★ Favoriten", "★ Favourites"),

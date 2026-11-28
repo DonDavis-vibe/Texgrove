@@ -249,13 +249,18 @@ unten, die immer sichtbar ist. Bingroves acht Ordnungsregeln gelten. Mockups: Ru
 - [ ] Tests, Doku (`docs/plugins.md`), installiert, auf dem Desk.
 
 ### Etappe 1: Texgrove-Panel
-- [ ] Panel-Tests wie in Bingrove (nativ, Host-Info gestubbt), bevor umgebaut wird.
-- [ ] Vier Schritte mit Schrittleiste und Zurück/Weiter; Werkzeugleiste auf der Vorschau
-      (Drehen, Fläche markieren, Pinsel, Auf Fläche legen, Rückgängig, Wiederholen, Ohne Textur).
-- [ ] Leiste unten: Zusammenfassung in einer Zeile, „Textur auftragen“, beim Arbeiten Fortschritt
-      und Abbrechen.
-- [ ] Hinweise als ein Chip „⚠ 2 Hinweise“ auf der Vorschau, ganz in Schritt 4.
-- [ ] Ordnungsregeln: Paare in einer Zeile, Ausblenden statt Ausgrauen, „Mehr“ für Seltenes.
+- [x] Panel-Tests wie in Bingrove (nativ, Host-Info gestubbt); `check.sh` führt sie aus.
+- [x] Vier Schritte mit Schrittleiste und Zurück/Weiter; Werkzeugleiste über der Vorschau
+      (Drehen, Fläche markieren, Pinsel, Auf Fläche legen, Rückgängig, Wiederholen).
+- [x] Leiste unten: „Textur auftragen“ vorn (Plugins können nicht rechtsbündig), dahinter die
+      Zusammenfassung; beim Arbeiten Abbrechen und Fortschritt.
+- [x] Hinweise als ein Knopf „⚠ 2 Hinweise“ über der Vorschau, ganz in Schritt 4.
+- [x] Ordnungsregeln: Paare in einer Zeile, Ausblenden statt Ausgrauen, „Mehr“ für Seltenes.
+
+Achtung: der Zweig braucht die Plugin-API mit `surface_degrees` (Meshgrove 0.15.0, noch nicht
+veröffentlicht). Lokal baut er mit `crates/texgrove-plugin/local-api.toml` gegen
+`../MeshGrove-forms`; die geänderte `Cargo.lock` wird nicht eingecheckt. Vor dem PR: Tag von
+Meshgrove eintragen.
 - [ ] Tests, installiert, auf dem Desk.
 
 ### Etappe 2: Ebenen, Suche, Markierungen, Hover

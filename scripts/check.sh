@@ -21,4 +21,9 @@ local_api=()
 cargo fmt --manifest-path crates/texgrove-plugin/Cargo.toml --check
 cargo clippy ${local_api[@]+"${local_api[@]}"} --manifest-path crates/texgrove-plugin/Cargo.toml --target wasm32-wasip2 \
     --target-dir target/plugin -- -D warnings
+# The panel's tests run natively, without Meshgrove (the host is stubbed in tests).
+cargo test ${local_api[@]+"${local_api[@]}"} --manifest-path crates/texgrove-plugin/Cargo.toml --lib \
+    --target-dir target/plugin-native
+cargo clippy ${local_api[@]+"${local_api[@]}"} --manifest-path crates/texgrove-plugin/Cargo.toml --lib --tests \
+    --target-dir target/plugin-native -- -D warnings
 scripts/build.sh
