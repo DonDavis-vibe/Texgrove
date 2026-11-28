@@ -568,9 +568,7 @@ impl PanelState {
             ("place", _) => {
                 let r = self.recipe_mut();
                 r.only_marked = text == "marked";
-                if !r.only_marked {
-                    r.place = Place::from_id(text).unwrap_or(r.place);
-                }
+                r.place = if r.only_marked { Place::All } else { Place::from_id(text).unwrap_or(r.place) };
                 return true;
             }
             ("hardness", Some(v)) => {
@@ -668,8 +666,11 @@ impl PanelState {
             .iter()
             .map(|layer| Recipe { quality: QualityChoice::Normal, format: Format::ThreeMf, ..layer.clone() })
             .collect();
-        // The parts left out and the strokes painted change the look as well.
+        // The parts left out and the strokes painted change the look as well. The first entry
+        // is the way marks are read: since the layer decides what a mark means, previews made
+        // before (each stroke deciding) are made anew.
         let key = work::cache_key(&(
+            PREVIEW_RULES,
             &source.reference,
             source.turned.map(|rows| rows.map(|row| row.map(f32::to_bits))),
             &source.skipped,
@@ -1795,6 +1796,9 @@ impl PanelState {
     }
 }
 
+/// How previews read marks; a new value makes the cached previews anew.
+const PREVIEW_RULES: &str = "marks follow the layer; marked alone says where";
+
 /// The steps, in order.
 const STEP_MODEL: usize = 0;
 const STEP_TEXTURE: usize = 1;
@@ -2130,13 +2134,38 @@ mod tests {
         assert!(ops(&s).iter().all(|op| !is_include(op)), "the same mark now keeps the texture off");
     }
 
-    /// A project saved with "outside only" and "only on surfaces I mark" both on opens as Marked.
+    /// A project saved with "outside only" and "only on surfaces I mark" both on opens as Marked,
+    /// and Marked alone says where: the old place no longer counts, also in the file's note.
     #[test]
     fn an_old_only_marked_layer_shows_as_marked() {
         let old = json!({"sources": [{"reference": "Lib/a.stl", "name": "a.stl"}],
                          "layers": [{"place": "outside", "only_marked": true}], "tab": 2});
         let panel = TexturePanel::new("texture".into(), Some(old.to_string()));
         assert_eq!(by_id(&view(&panel), "place").unwrap()["selected"], "marked");
+        let note = panel.state.borrow().recipe().describe(1);
+        assert!(!note.contains("outside") && note.contains("only on marked surfaces"), "{note}");
+        // A hollow box (a box with a box-shaped hollow): "outside only" keeps the hollow's walls
+        // off; with Marked the old place keeps nothing off (the marks alone do).
+        let mesh = {
+            let mut mesh = texgrove_core::shapes::cuboid([30.0, 30.0, 30.0]);
+            let hollow = texgrove_core::shapes::cuboid([20.0, 20.0, 20.0]);
+            let base = mesh.positions.len() as u32;
+            mesh.positions.extend(hollow.positions.iter().map(|p| p.map(|c| c + 5.0)));
+            // Its faces look inwards, into the hollow.
+            mesh.triangles.extend(hollow.triangles.iter().map(|[a, b, c]| [base + a, base + c, base + b]));
+            mesh
+        };
+        let on = crate::recipe::On { ops: &[], part: None };
+        let mut r = panel.state.borrow().recipe().clone();
+        let kept_off = |r: &Recipe| r.mask(&mesh, &on).faces.iter().filter(|&&f| f != 0).count();
+        r.only_marked = false;
+        assert!(kept_off(&r) > 0, "outside only keeps the inner side off");
+        r.only_marked = true;
+        assert_eq!(kept_off(&r), 0, "with Marked the place no longer counts");
+        // Choosing Marked anew clears the place too.
+        change(&panel, "place", json!("inside"));
+        change(&panel, "place", json!("marked"));
+        assert_eq!(panel.state.borrow().recipe().place, Place::All);
     }
 
     #[test]

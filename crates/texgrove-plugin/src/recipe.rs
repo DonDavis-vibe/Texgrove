@@ -376,7 +376,9 @@ impl Recipe {
     /// user's strokes on top.
     pub fn mask(&self, source: &Mesh, on: &On) -> Mask {
         let mut mask = Mask { bottom_degrees: self.bottom, top_degrees: self.top, ..Mask::default() };
-        if self.place != Place::All {
+        // Marked is a place of its own: the marks alone say where (an "outside only" kept from
+        // before, when both could be set, no longer counts).
+        if self.place != Place::All && !self.only_marked {
             let inside = select::inside(source, &Topology::build(source), &Bvh::build(source), 30.0);
             let wanted = self.place == Place::Inside;
             mask.faces = inside.iter().map(|inside| if *inside == wanted { 0 } else { EXCLUDED }).collect();
@@ -423,8 +425,11 @@ impl Recipe {
             crate::tf!("Tiefe {} mm", "depth {} mm", number(self.depth, 2)),
             self.relief.label().to_lowercase(),
             self.mapping.label().to_owned(),
-            self.place.label().to_lowercase(),
         ];
+        // Marked says where by itself (below).
+        if !self.only_marked {
+            parts.push(self.place.label().to_lowercase());
+        }
         if self.rotation != 0.0 {
             parts.push(crate::tf!("gedreht um {}°", "turned by {}°", number(self.rotation, 0)));
         }
