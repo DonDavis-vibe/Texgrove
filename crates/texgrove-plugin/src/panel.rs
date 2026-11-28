@@ -950,7 +950,11 @@ impl PanelState {
         if notes > 0 {
             line.push(Node::Button {
                 id: "notes".into(),
-                label: tf!("⚠ {} Hinweise", "⚠ {} notes", notes),
+                label: if notes == 1 {
+                    tr("⚠ 1 Hinweis", "⚠ 1 note").into()
+                } else {
+                    tf!("⚠ {} Hinweise", "⚠ {} notes", notes)
+                },
                 primary: false,
                 enabled: true,
             });
@@ -1986,6 +1990,9 @@ mod tests {
         let v = view(&panel);
         let button = by_id(&v, "notes").unwrap();
         assert_eq!(button["label"], "⚠ 2 notes");
+        panel.state.borrow_mut().view.warnings.pop();
+        assert_eq!(by_id(&view(&panel), "notes").unwrap()["label"], "⚠ 1 note", "one is a note");
+        panel.state.borrow_mut().view.warnings.push("Too steep in 4,601 places".into());
         let warns = |list: Vec<&Value>| list.iter().filter(|n| n["type"] == "notice" && n["level"] == "warn").count();
         // Over the preview: the first part of the split.
         let over = |v: &Value| warns(nodes(&v["root"]["children"][0]["first"]));
