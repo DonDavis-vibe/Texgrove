@@ -273,12 +273,12 @@ Meshgrove eintragen.
       (Meshgrove: `spacer` in Zeilen).
 
 ### Etappe 2: Ebenen, Suche, Markierungen, Hover
-- [ ] Ebenen als Zeilen (Bild, Name, Zusammenfassung) ab zwei Ebenen; „Deckt ab / Kommt dazu“ ab
-      Ebene 2; „Wo“ je Ebene.
-- [ ] Texturkacheln mit Namen darunter (wie die Halter in Bingroves Galerie), Suche über alle
-      Gruppen.
+- [x] Ebenen als Zeilen (Bild, Name, Zusammenfassung, Entfernen) ab zwei Ebenen; „Deckt ab /
+      Kommt dazu“ ab Ebene 2; „Wo“ je Ebene.
+- [x] Texturkacheln mit Namen darunter (Meshgrove: `caption` am Bild), quadratische Bildchen,
+      Suche über alle Gruppen.
 - [x] Markierungen folgen „Flächen“: überall/außen/innen = markiert ohne Textur, „Markiert“ =
       nur dort. Alte Projekte werden so gelesen. (Vorgezogen nach der Desk-Runde zu Etappe 1.)
-- [ ] Neuere Plugin-API, Werkzeug „Fläche“ mit Hover.
+- [x] Neuere Plugin-API, Werkzeug „Fläche“ mit Hover.
 - [ ] Zufallsspaziergang (Schritte, Ebenen, Markierungen, Rückgängig/Wiederholen), der eigene
       gespeicherte Stand des Nutzers; installiert, auf dem Desk.

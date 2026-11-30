@@ -48,6 +48,9 @@ pub struct PanelState {
     /// The rarer texture settings are unfolded.
     #[serde(skip)]
     more: bool,
+    /// What the user looks for among the textures (all groups).
+    #[serde(skip)]
+    texture_search: String,
     /// The notes stand in full under the tools.
     #[serde(skip)]
     show_notes: bool,
@@ -280,13 +283,7 @@ impl TexturePanel {
                     }
                     "remove_layer" if s.layers.len() > 1 => {
                         let at = s.active.min(s.layers.len() - 1);
-                        let gone = s.layers.remove(at).uid;
-                        for source in &mut s.sources {
-                            source.strokes.retain(|stroke| stroke.layer != gone);
-                        }
-                        s.undone.clear();
-                        s.active = at.min(s.layers.len() - 1);
-                        s.group.clear();
+                        s.remove_layer(at);
                         changed = true;
                     }
                     "upright" => {
@@ -304,6 +301,18 @@ impl TexturePanel {
                         changed = true;
                     }
                     "apply" => effects.extend(s.start_batch()),
+                    pick if pick.starts_with("layer_pick:") => {
+                        if let Some(i) = pick[11..].parse::<usize>().ok().filter(|&i| i < s.layers.len()) {
+                            s.active = i;
+                            s.group.clear();
+                        }
+                    }
+                    gone if gone.starts_with("remove_layer:") && s.layers.len() > 1 => {
+                        if let Some(i) = gone[13..].parse::<usize>().ok().filter(|&i| i < s.layers.len()) {
+                            s.remove_layer(i);
+                            changed = true;
+                        }
+                    }
                     "step_back" => {
                         let to = s.tab.min(STEP_MAKE).saturating_sub(1);
                         s.go_to(to);
@@ -480,6 +489,38 @@ impl PanelState {
         self.sources.len() - 1
     }
 
+    /// Takes layer `at` away with its marks; the one after it (or before) comes in front.
+    fn remove_layer(&mut self, at: usize) {
+        if self.layers.len() < 2 || at >= self.layers.len() {
+            return;
+        }
+        let gone = self.layers.remove(at).uid;
+        for source in &mut self.sources {
+            source.strokes.retain(|stroke| stroke.layer != gone);
+        }
+        self.undone.clear();
+        // The one in front stays in front, if it was not the one taken away.
+        if self.active > at || self.active >= self.layers.len() {
+            self.active = self.active.saturating_sub(1).min(self.layers.len() - 1);
+        }
+        self.group.clear();
+    }
+
+    /// One line for layer `i`: its size, how it lies on the ones below, where.
+    fn layer_line(&self, i: usize) -> String {
+        let l = &self.layers[i];
+        let mut parts = vec![format!("{} × {} mm", lang::number(l.tile, 1), lang::number(l.depth, 2))];
+        if i > 0 {
+            parts.push(if l.add { tr("kommt dazu", "added") } else { tr("deckt ab", "covers") }.into());
+        }
+        parts.push(if l.only_marked {
+            tr("nur markierte Flächen", "only marked surfaces").to_owned()
+        } else {
+            l.place.label().to_lowercase()
+        });
+        parts.join(" · ")
+    }
+
     /// Puts step `to` in front; the steps before it count as reached.
     fn go_to(&mut self, to: usize) {
         self.tab = to.min(STEP_MAKE);
@@ -584,6 +625,12 @@ impl PanelState {
             }
             ("group", _) => {
                 self.group = text.to_owned();
+                // A group picked: the search is over.
+                self.texture_search.clear();
+                return false;
+            }
+            ("texture_search", _) => {
+                self.texture_search = text.to_owned();
                 return false;
             }
             ("search", _) => {
@@ -1304,20 +1351,32 @@ impl PanelState {
         let mut children = Vec::new();
         let active = self.active.min(self.layers.len() - 1);
         if self.layers.len() > 1 {
+            // A row per layer: its picture (a click puts it in front), what it is, and Remove.
             section(&mut children, tr("Ebenen", "Layers"));
-            children.push(Node::Radio {
-                id: "layer".into(),
-                options: self
-                    .layers
-                    .iter()
-                    .enumerate()
-                    .map(|(i, layer)| Choice {
-                        value: i.to_string(),
-                        label: format!("{} · {}", i + 1, crate::textures::name(&layer.texture)),
-                    })
-                    .collect(),
-                selected: active.to_string(),
-            });
+            for (i, layer) in self.layers.iter().enumerate() {
+                let name = crate::textures::name(&layer.texture);
+                let mut line = vec![
+                    match crate::thumbs::of(&layer.texture) {
+                        Some(data) => Node::Image {
+                            data,
+                            mime: "image/png".into(),
+                            width: Some(40.0),
+                            alt: Some(name.clone()),
+                            id: Some(format!("layer_pick:{i}")),
+                            selected: i == active,
+                            caption: None,
+                        },
+                        None => Node::button(format!("layer_pick:{i}"), format!("{}", i + 1)),
+                    },
+                    Node::column(vec![
+                        Node::Label { text: format!("{} · {name}", i + 1), style: TextStyle::Strong },
+                        Node::Label { text: self.layer_line(i), style: TextStyle::Small },
+                    ]),
+                ];
+                line.push(Node::Spacer);
+                line.push(Node::button(format!("remove_layer:{i}"), tr("Entfernen", "Remove")));
+                children.push(Node::Group { title: None, collapsible: false, children: vec![Node::row(line)] });
+            }
         }
         children.push(Node::row(vec![
             Node::Button {
@@ -1325,12 +1384,6 @@ impl PanelState {
                 label: tr("+ Ebene", "+ Layer").into(),
                 primary: false,
                 enabled: self.layers.len() < 4,
-            },
-            Node::Button {
-                id: "remove_layer".into(),
-                label: tr("Ebene entfernen", "Remove layer").into(),
-                primary: false,
-                enabled: self.layers.len() > 1,
             },
             Node::Label {
                 text: tr(
@@ -1352,13 +1405,25 @@ impl PanelState {
         );
         use crate::textures::Group;
         let group = if self.group.is_empty() { Group::of(&r.texture) } else { Group::from_id(&self.group) };
-        children.push(Node::Radio {
-            id: "group".into(),
-            options: Group::ALL.iter().map(|g| Choice { value: g.id().into(), label: g.short().into() }).collect(),
-            selected: group.id().into(),
-        });
-        let tiles: Vec<Node> = group
-            .textures()
+        let searching = !self.texture_search.trim().is_empty();
+        children.push(Node::row(vec![
+            Node::Radio {
+                id: "group".into(),
+                options: Group::ALL.iter().map(|g| Choice { value: g.id().into(), label: g.short().into() }).collect(),
+                // While searching, the tiles come from all groups.
+                selected: if searching { String::new() } else { group.id().into() },
+            },
+            Node::TextInput {
+                id: "texture_search".into(),
+                value: self.texture_search.clone(),
+                hint: Some(tr("⌕ Suchen", "⌕ Search").into()),
+                multiline: false,
+                enabled: true,
+            },
+        ]));
+        let shown: Vec<(String, String)> =
+            if searching { crate::textures::search(&self.texture_search) } else { group.textures() };
+        let tiles: Vec<Node> = shown
             .iter()
             .filter_map(|(id, name)| {
                 Some(Node::Image {
@@ -1368,22 +1433,27 @@ impl PanelState {
                     alt: Some(name.clone()),
                     id: Some(format!("texture:{id}")),
                     selected: r.texture == *id,
+                    caption: Some(name.clone()),
                 })
             })
             .collect();
         if tiles.is_empty() {
             children.push(Node::Label {
                 text: match group {
+                    _ if searching => {
+                        tf!("Nichts gefunden für „{}“", "Nothing found for “{}”", self.texture_search.trim())
+                    }
                     Group::Favourites => tr(
                         "Noch keine Favoriten: der Stern unter einer Textur merkt sie hier vor.",
                         "No favourites yet: the star below a texture keeps it here.",
-                    ),
+                    )
+                    .into(),
                     _ => tr(
                         "Noch keine eigenen Bilder: „Eigenes Bild …“ wählt eins.",
                         "No pictures of your own yet: “Own picture …” picks one.",
-                    ),
-                }
-                .into(),
+                    )
+                    .into(),
+                },
                 style: TextStyle::Weak,
             });
         } else {
@@ -2168,6 +2238,90 @@ mod tests {
         assert_eq!(panel.state.borrow().recipe().place, Place::All);
     }
 
+    /// The layer rows: a picture to put a layer in front, what it is, Remove for each.
+    #[test]
+    fn layers_are_rows_with_their_pictures() {
+        let panel = with_model();
+        click(&panel, "add_layer");
+        click(&panel, "add_layer");
+        let v = view(&panel);
+        let picks: Vec<&Value> =
+            (0..3).map(|i| by_id(&v, &format!("layer_pick:{i}")).expect("a picture per layer")).collect();
+        assert_eq!(
+            picks.iter().map(|p| p["selected"].as_bool().unwrap_or(false)).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+        let texts: Vec<&str> = step_nodes(&v).iter().filter_map(|n| n["text"].as_str()).collect();
+        assert!(
+            texts.contains(&"2 · Hexagons") && texts.contains(&"5.0 × 0.60 mm · covers · only marked surfaces"),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&"5.0 × 0.60 mm · everywhere"), "the first layer: {texts:?}");
+        assert!(by_id(&v, "remove_layer:2").is_some());
+        // Its own marks for the middle layer, then it goes: the marks go with it, the first one
+        // stays in front.
+        click(&panel, "layer_pick:1");
+        change(&panel, "tool", json!("fill"));
+        let hit = meshgrove_plugin_api::ui::MeshHit { triangle: 0, point: [0.0; 3], normal: [0.0, 0.0, 1.0] };
+        send(&panel, Event::MeshPick { id: "view".into(), hit: Some(hit), shift: false });
+        click(&panel, "layer_pick:0");
+        let middle = panel.state.borrow().layers[1].uid;
+        click(&panel, "remove_layer:1");
+        let s = panel.state.borrow();
+        assert_eq!((s.layers.len(), s.active), (2, 0), "the one in front stays in front");
+        assert!(s.sources[0].strokes.iter().all(|st| st.layer != middle), "its marks went with it");
+        drop(s);
+        // The one in front goes: the one before comes forward. The last one cannot go.
+        click(&panel, "layer_pick:1");
+        click(&panel, "remove_layer:1");
+        assert_eq!((panel.state.borrow().layers.len(), panel.state.borrow().active), (1, 0));
+        click(&panel, "remove_layer:0");
+        assert_eq!(panel.state.borrow().layers.len(), 1);
+        assert!(by_id(&view(&panel), "layer_pick:0").is_none(), "one layer: no rows");
+        // Nonsense from outside changes nothing.
+        click(&panel, "layer_pick:9");
+        click(&panel, "remove_layer:x");
+        assert_eq!(panel.state.borrow().active, 0);
+    }
+
+    /// The tiles carry their names; the search looks through every group.
+    #[test]
+    fn tiles_have_names_and_the_search_finds_in_all_groups() {
+        let panel = with_model();
+        let tiles = |v: &Value| -> Vec<(String, String)> {
+            nodes(v)
+                .into_iter()
+                .filter(|n| n["id"].as_str().is_some_and(|id| id.starts_with("texture:")))
+                .map(|n| {
+                    (n["id"].as_str().unwrap()[8..].to_owned(), n["caption"].as_str().unwrap_or_default().to_owned())
+                })
+                .collect()
+        };
+        let v = view(&panel);
+        assert!(tiles(&v).contains(&("knurl".to_owned(), "Knurl".to_owned())), "{:?}", tiles(&v));
+        assert!(tiles(&v).iter().all(|(_, caption)| !caption.is_empty()), "every tile named");
+        change(&panel, "texture_search", json!("  BRICK "));
+        let v = view(&panel);
+        let found: Vec<String> = tiles(&v).into_iter().map(|(id, _)| id).collect();
+        assert!(
+            found.contains(&"bricks".to_owned()) && found.contains(&"cc0_red_brick".to_owned()),
+            "patterns and nature: {found:?}"
+        );
+        assert_eq!(by_id(&v, "group").unwrap()["selected"], "", "no group while searching");
+        // A found texture is taken like any.
+        click(&panel, "texture:cc0_red_brick");
+        assert_eq!(panel.state.borrow().recipe().texture, "cc0_red_brick");
+        change(&panel, "texture_search", json!("zzzz"));
+        let v = view(&panel);
+        assert!(tiles(&v).is_empty());
+        assert!(step_nodes(&v).iter().any(|n| n["text"] == "Nothing found for “zzzz”"));
+        // A group picked ends the search.
+        change(&panel, "group", json!("patterns"));
+        let v = view(&panel);
+        assert_eq!(by_id(&v, "texture_search").unwrap()["value"], "");
+        assert_eq!(tiles(&v).len(), 10);
+    }
+
     #[test]
     fn the_notes_fold_into_one_button() {
         let panel = with_model();
@@ -2256,6 +2410,12 @@ mod tests {
             "unstamp",
             "texture:hexagons",
             "texture:dots",
+            "layer_pick:0",
+            "layer_pick:2",
+            "layer_pick:3",
+            "remove_layer:0",
+            "remove_layer:1",
+            "remove_layer:3",
         ];
         let changes: Vec<(&str, Vec<Value>)> = vec![
             ("tabs", (0..5).map(|i| json!(i)).collect()),
@@ -2269,6 +2429,7 @@ mod tests {
             ("to_list", vec![json!(true), json!(false)]),
             ("quality", ["draft", "normal", "fine"].map(|t| json!(t)).to_vec()),
             ("fill_degrees", vec![json!(1.0), json!(45.0), json!(-5.0)]),
+            ("texture_search", vec![json!("brick"), json!(""), json!("zz")]),
             ("place", vec![json!("marked")]),
             ("layer_blend", ["add", "cover"].map(|t| json!(t)).to_vec()),
         ];
