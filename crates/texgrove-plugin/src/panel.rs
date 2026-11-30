@@ -1267,6 +1267,7 @@ impl PanelState {
             hint: Some(tr("In der Bibliothek suchen (Enter)", "Search the library (Enter)").into()),
             multiline: false,
             enabled: true,
+            live: false,
         });
         if self.nothing_found {
             // Said right below the field.
@@ -1419,6 +1420,8 @@ impl PanelState {
                 hint: Some(tr("⌕ Suchen", "⌕ Search").into()),
                 multiline: false,
                 enabled: true,
+                // Follows the typing: each keystroke shows what fits.
+                live: true,
             },
         ]));
         let shown: Vec<(String, String)> =
@@ -1759,6 +1762,7 @@ impl PanelState {
                     hint: Some(LIST.into()),
                     multiline: false,
                     enabled: true,
+                    live: false,
                 },
             ));
             rows.push(row(
@@ -2302,6 +2306,7 @@ mod tests {
         assert!(tiles(&v).iter().all(|(_, caption)| !caption.is_empty()), "every tile named");
         change(&panel, "texture_search", json!("  BRICK "));
         let v = view(&panel);
+        assert_eq!(by_id(&v, "texture_search").unwrap()["live"], true, "follows the typing");
         let found: Vec<String> = tiles(&v).into_iter().map(|(id, _)| id).collect();
         assert!(
             found.contains(&"bricks".to_owned()) && found.contains(&"cc0_red_brick".to_owned()),
