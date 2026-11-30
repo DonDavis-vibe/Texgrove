@@ -1057,6 +1057,7 @@ impl PanelState {
             overlay,
             tools,
             caption: Some(caption),
+            fit_model: false,
         }
     }
 
