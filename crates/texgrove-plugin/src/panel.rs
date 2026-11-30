@@ -1058,6 +1058,7 @@ impl PanelState {
             tools,
             caption: Some(caption),
             fit_model: false,
+            dimensions: Vec::new(),
         }
     }
 
