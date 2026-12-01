@@ -41,12 +41,15 @@ Texgrove needs Meshgrove **0.15 or newer** (Texgrove 1.1.0 and before: 0.9.1).
 ## Using it
 
 Right-click one or several models in Meshgrove's gallery and choose **Apply texture …**, or
-press the button of that name in the Info pane. The panel shows a coarse preview; pick a
-texture, set tile size and depth, say where it goes, and press **Apply texture**. The new file
-lands beside the original, tagged "Textured", with every setting in its note; the *File* tab
-can put it onto a print list as well. Undo is in Meshgrove's history.
+press the button of that name in the Info pane. The panel goes in four steps, one at a time:
+*Model*, *Texture* (pick it from the pictures or search all of them, set tile size and depth),
+*Where* (all round, outside or inside only, or only on surfaces you mark; up to four layers)
+and *Make* (the file and a print list). **Apply texture** stands at the bottom right in every
+step. The 3D view shows a coarse preview with the tools over it: mark a surface with a click,
+paint with the brush, or lay a face on the bed. The new file lands beside the original, tagged
+"Textured", with every setting in its note. Undo is in Meshgrove's history.
 
-![Texgrove's panel in Meshgrove: a knob with a weave texture on its outside only, the button "Apply texture" above the tabs Texture, Where, Models and File, the texture gallery and its settings](assets/screenshot-panel.png)
+![Texgrove's panel in Meshgrove: on the left a knob covered in hexagons, with the tools Turn, Mark a surface, Brush and Lay on a face over it; on the right step 2 of 4, Texture, with the gallery of patterns, a search, tile size and depth, and below the summary, Back, Next and Apply texture](assets/screenshot-panel.png)
 
 ## With an AI
 
