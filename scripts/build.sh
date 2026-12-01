@@ -25,7 +25,14 @@ fi
 export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128"
 # A local checkout of the plugin API, while the Meshgrove version that has it is not tagged.
 local_api=()
-[ -f "$root/crates/texgrove-plugin/local-api.toml" ] && local_api=(--config "$root/crates/texgrove-plugin/local-api.toml")
+if [ -f "$root/crates/texgrove-plugin/local-api.toml" ]; then
+    local_api=(--config "$root/crates/texgrove-plugin/local-api.toml")
+    # The patch points the plugin's Cargo.lock at the checkout; the committed one comes back after.
+    lock="$root/crates/texgrove-plugin/Cargo.lock"
+    committed=$(mktemp)
+    cp "$lock" "$committed"
+    trap 'cp "$committed" "$lock"; rm -f "$committed"' EXIT
+fi
 "${cargo[@]}" build ${local_api[@]+"${local_api[@]}"} --manifest-path "$root/crates/texgrove-plugin/Cargo.toml" --target wasm32-wasip2 \
     --target-dir "$root/target/plugin" ${profile[@]+"${profile[@]}"}
 cp "$root/target/plugin/wasm32-wasip2/$dir/texgrove_plugin.wasm" "$root/target/plugin/texgrove.wasm"

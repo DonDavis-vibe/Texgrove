@@ -22,7 +22,8 @@ texgrove-core = { path = "../texgrove-core" }
 #   [patch."<the git address below>"]
 #   meshgrove-plugin-api = { path = "/path/to/MeshGrove/crates/meshgrove-plugin-api" }
 # into crates/texgrove-plugin/local-api.toml (not committed); scripts/build.sh and check.sh pass
-# it to cargo.
+# it to cargo and put the committed Cargo.lock back afterwards. The manifest names the crate's
+# API_VERSION, 0.4.0: Meshgrove 0.15 or newer, older ones refuse the plugin.
 meshgrove-plugin-api = { git = "https://github.com/Rec0iL/MeshGrove", branch = "feature/plugin-form-layout", features = ["guest"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

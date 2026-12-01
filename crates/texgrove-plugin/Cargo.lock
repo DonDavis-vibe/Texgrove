@@ -188,8 +188,8 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "meshgrove-plugin-api"
-version = "0.3.0"
-source = "git+https://github.com/Rec0iL/MeshGrove?branch=feature%2Fplugin-form-layout#38ae798cafa92d32c770be4780a15b2556a8f2d7"
+version = "0.4.0"
+source = "git+https://github.com/Rec0iL/MeshGrove?branch=feature%2Fplugin-form-layout#1f41ddf2c1a15574d1527c1be76e2f9d0482941d"
 dependencies = [
  "serde",
  "serde_json",

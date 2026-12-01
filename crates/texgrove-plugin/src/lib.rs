@@ -92,7 +92,7 @@ meshgrove_plugin_api::export_plugin!(Texgrove);
 pub(crate) fn host_info() -> meshgrove_plugin_api::HostInfo {
     #[cfg(test)]
     {
-        meshgrove_plugin_api::HostInfo { language: "en".into(), api: "0.3.0".into(), ..Default::default() }
+        meshgrove_plugin_api::HostInfo { language: "en".into(), api: API_VERSION.into(), ..Default::default() }
     }
     #[cfg(not(test))]
     {

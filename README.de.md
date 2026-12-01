@@ -27,7 +27,7 @@ und auch eine KI wie Claude kann es bedienen.
 
 ## Installieren
 
-Texgrove braucht Meshgrove **0.9.1 oder neuer**.
+Texgrove braucht Meshgrove **0.15 oder neuer** (Texgrove 1.1.0 und älter: 0.9.1).
 
 1. `texgrove.wasm` und `texgrove.wasm.sha256` aus den
    [Releases](https://github.com/DonDavis-vibe/Texgrove/releases) laden und prüfen:
