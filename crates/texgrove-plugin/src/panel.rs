@@ -20,6 +20,9 @@ use crate::work::{self, ExportJob, Exported, PaintOp, PreviewJob, Source, Stroke
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelState {
+    /// What the state was written by: [`STATE_VERSION`]; none (0) is Texgrove 1.1 or before,
+    /// whose steps and marks [`PanelState::migrate`] reads anew.
+    pub version: u32,
     pub sources: Vec<Source>,
     /// The source shown in the 3D view.
     pub selected: usize,
@@ -33,8 +36,6 @@ pub struct PanelState {
     pub group: String,
     /// What the left mouse button does in the 3D view.
     pub tool: Tool,
-    /// Whether marks say "texture only here" instead of "no texture here".
-    pub include: bool,
     /// The brush's radius in mm and how much of it marks fully, in percent.
     pub brush: f32,
     /// Where "Mark a surface" ends a surface: at edges sharper than this (degrees; 0 means the
@@ -79,6 +80,9 @@ pub struct PanelState {
     #[serde(skip)]
     host: Host,
 }
+
+/// The version of [`PanelState`] this Texgrove writes.
+const STATE_VERSION: u32 = 2;
 
 /// What the left mouse button does in the 3D view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -192,6 +196,10 @@ impl TexturePanel {
             Event::FilePicked { name, path, .. } => {
                 s.selected = s.add(Source { reference: path, name, ..Source::default() });
                 s.undone.clear();
+                // As from the gallery: the model is chosen, on to its texture.
+                if s.tab == STEP_MODEL {
+                    s.go_to(STEP_TEXTURE);
+                }
                 changed = true;
             }
             Event::Click { id } => {
@@ -278,7 +286,6 @@ impl TexturePanel {
                         s.active = s.layers.len() - 1;
                         s.group.clear();
                         s.tool = Tool::Fill;
-                        s.include = true;
                         changed = true;
                     }
                     "remove_layer" if s.layers.len() > 1 => {
@@ -346,11 +353,11 @@ impl TexturePanel {
                     }
                 } else if s.tool == Tool::Fill {
                     // What a mark means is the layer's (see `Source::ops`).
-                    let (include, degrees) = (s.recipe().only_marked, s.fill_degrees());
+                    let degrees = s.fill_degrees();
                     s.add_stroke(vec![PaintOp::Fill {
                         point: hit.point,
                         normal: hit.normal,
-                        include,
+                        old_include: None,
                         erase: shift,
                         degrees,
                     }]);
@@ -362,14 +369,13 @@ impl TexturePanel {
             }
             Event::MeshStroke { phase, erase, hits, .. } => {
                 if s.tool == Tool::Brush {
-                    let (radius, hardness, include) =
-                        (s.brush_radius(), s.hardness.clamp(0.0, 100.0) / 100.0, s.recipe().only_marked);
+                    let (radius, hardness) = (s.brush_radius(), s.hardness.clamp(0.0, 100.0) / 100.0);
                     s.stroke.extend(hits.iter().map(|hit| PaintOp::Dab {
                         centre: hit.point,
                         normal: hit.normal,
                         radius,
                         hardness,
-                        include,
+                        old_include: None,
                         erase,
                     }));
                     if phase == StrokePhase::End && !s.stroke.is_empty() {
@@ -521,6 +527,95 @@ impl PanelState {
         parts.join(" · ")
     }
 
+    /// A state of Texgrove 1.1 or before, read as this one means it:
+    /// - The steps were Texture, Where, Models, File; now Model, Texture, Where, Make.
+    /// - A mark said itself whether it was "texture only here" or "no texture here"; now the
+    ///   layer says it for all its marks. A layer whose marks asked for texture only there (on
+    ///   every model) goes only on the marked surfaces now, as it did; on such a layer a "no
+    ///   texture here" mark takes the texture away again, as an eraser. Where the models of a
+    ///   layer disagree, a note says to look at its marks.
+    fn migrate(&mut self) {
+        self.tab = match self.tab {
+            0 => STEP_TEXTURE,
+            1 => STEP_WHERE,
+            2 => STEP_MODEL,
+            _ => STEP_MAKE,
+        };
+        self.reached = self.reached.max(self.tab);
+        let sources = &mut self.sources;
+        let mut moved = Vec::new();
+        let mut unclear = Vec::new();
+        for (n, layer) in self.layers.iter_mut().enumerate() {
+            let uid = layer.uid;
+            let picks = |source: &Source| {
+                source.strokes.iter().filter(|stroke| stroke.layer == uid).flat_map(|stroke| &stroke.ops).any(|op| {
+                    matches!(
+                        op,
+                        PaintOp::Fill { old_include: Some(true), erase: false, .. }
+                            | PaintOp::Dab { old_include: Some(true), erase: false, .. }
+                    )
+                })
+            };
+            let picking = sources.iter().filter(|source| picks(source)).count();
+            if !layer.only_marked && picking > 0 {
+                if picking == sources.len() {
+                    layer.only_marked = true;
+                    layer.place = Place::All;
+                    moved.push(n + 1);
+                } else {
+                    unclear.push(n + 1);
+                }
+            }
+            if layer.only_marked {
+                for op in sources
+                    .iter_mut()
+                    .flat_map(|source| &mut source.strokes)
+                    .filter(|stroke| stroke.layer == uid)
+                    .flat_map(|stroke| &mut stroke.ops)
+                {
+                    if let PaintOp::Fill { old_include: Some(false), erase, .. }
+                    | PaintOp::Dab { old_include: Some(false), erase, .. } = op
+                    {
+                        *erase = true;
+                    }
+                }
+            }
+        }
+        for op in sources.iter_mut().flat_map(|source| &mut source.strokes).flat_map(|stroke| &mut stroke.ops) {
+            if let PaintOp::Fill { old_include, .. } | PaintOp::Dab { old_include, .. } = op {
+                *old_include = None;
+            }
+        }
+        let layers = |n: &[usize]| n.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+        if !unclear.is_empty() {
+            self.message = Some((
+                Level::Warn,
+                tf!(
+                    "Markierungen aus einem älteren Texgrove: Ebene {} hatte auf einem Modell „nur hier“, auf einem anderen „hier nicht“. Bitte die Markierungen dort prüfen.",
+                    "Marks from an older Texgrove: layer {} had \"only here\" on one model and \"not here\" on another. Please check its marks.",
+                    layers(&unclear)
+                ),
+            ));
+        } else if !moved.is_empty() {
+            self.message = Some((
+                Level::Info,
+                tf!(
+                    "Markierungen aus einem älteren Texgrove: Ebene {} geht jetzt nur auf die markierten Flächen, wie ihre Markierungen sagten.",
+                    "Marks from an older Texgrove: layer {} now goes only on the marked surfaces, as its marks said.",
+                    layers(&moved)
+                ),
+            ));
+        }
+    }
+
+    /// Whether the 3D view shows the model as it is: when the user asked, and while "Mark a
+    /// surface" is in hand. The surface that lights up is worked out on the mesh shown, and a
+    /// click marks the smooth surface of the model as it is: on the textured preview the relief
+    /// breaks a face into small patches, and a patch would light up for a whole face marked.
+    fn shows_plain(&self) -> bool {
+        self.plain || self.tool == Tool::Fill
+    }
+
     /// Puts step `to` in front; the steps before it count as reached.
     fn go_to(&mut self, to: usize) {
         self.tab = to.min(STEP_MAKE);
@@ -590,11 +685,8 @@ impl PanelState {
                     _ => Tool::Off,
                 };
                 self.stroke.clear();
-                return false;
-            }
-            ("effect", _) => {
-                self.include = text == "include";
-                return false;
+                // "Mark a surface" shows the model as it is (see `shows_plain`).
+                return true;
             }
             ("brush", Some(v)) => {
                 self.brush = v.clamp(0.2, 100.0);
@@ -620,7 +712,6 @@ impl PanelState {
                 self.active = text.parse::<usize>().unwrap_or(0).min(self.layers.len() - 1);
                 // The gallery shows the group of the layer's texture, the tool what the layer asks for.
                 self.group.clear();
-                self.include = self.recipe().only_marked;
                 return false;
             }
             ("group", _) => {
@@ -732,7 +823,7 @@ impl PanelState {
             if let Some((running, ..)) = self.view.running.take() {
                 effects.push(Effect::CancelJob { job: format!("preview:{running}") });
             }
-            let (file, marks) = if self.plain { (plain, plain_marks) } else { (textured, textured_marks) };
+            let (file, marks) = if self.shows_plain() { (plain, plain_marks) } else { (textured, textured_marks) };
             self.show(file, Some(marks), &source.reference);
             // What was said about this look when it was made, not about the one shown before.
             self.view.warnings = work::notes(&format!("w-{key}"));
@@ -1096,10 +1187,15 @@ impl PanelState {
         let mut second = vec![
             button("undo", tr("↶ Rückgängig", "↶ Undo"), strokes > 0),
             button("redo", tr("↷ Wiederholen", "↷ Redo"), !self.undone.is_empty()),
+            // While "Mark a surface" is in hand the model shows as it is anyway.
             button(
                 "plain",
-                if self.plain { tr("Mit Textur", "With texture") } else { tr("Ohne Textur", "Without texture") },
-                true,
+                if self.shows_plain() {
+                    tr("Mit Textur", "With texture")
+                } else {
+                    tr("Ohne Textur", "Without texture")
+                },
+                self.tool != Tool::Fill,
             ),
         ];
         // The notes in one button: their whole text on a click, and in step 4.
@@ -1118,7 +1214,8 @@ impl PanelState {
             // slider shows its number itself.
             Tool::Fill => vec![
                 Node::Label {
-                    text: tr("Fläche endet an Kanten ab (°)", "Surface ends at edges from (°)").into(),
+                    text: tr("Fläche endet an Kanten schärfer als (°)", "Surface stops at edges sharper than (°)")
+                        .into(),
                     style: TextStyle::Body,
                 },
                 Node::Slider {
@@ -1186,9 +1283,11 @@ impl PanelState {
     fn steps(&self) -> Node {
         let current = self.tab.min(STEP_MAKE);
         let names = [tr("Modell", "Model"), tr("Textur", "Texture"), tr("Wo", "Where"), tr("Erzeugen", "Make")];
-        // Reached steps carry a tick, the one in front its number, as in Bingrove.
+        // Reached steps carry a tick, the one in front its number, as in Bingrove; Model only
+        // once a model is chosen.
         let label = |i: usize| {
-            if i <= self.reached.max(current) && i != current {
+            let done = i != STEP_MODEL || !self.sources.is_empty();
+            if i <= self.reached.max(current) && i != current && done {
                 format!("✔ {}", names[i])
             } else {
                 format!("{} {}", i + 1, names[i])
@@ -1419,7 +1518,7 @@ impl PanelState {
             Node::TextInput {
                 id: "texture_search".into(),
                 value: self.texture_search.clone(),
-                hint: Some(tr("⌕ Suchen", "⌕ Search").into()),
+                hint: Some(tr("Suchen …", "Search …").into()),
                 multiline: false,
                 enabled: true,
                 // Follows the typing: each keystroke shows what fits.
@@ -1677,7 +1776,8 @@ impl PanelState {
         children.push(Node::Form { id: "where".into(), rows, submit: None });
 
         section(&mut children, tr("Von Hand markiert", "Marked by hand"));
-        let strokes = self.sources.get(self.selected).map_or(0, |source| source.strokes.len());
+        // This layer's marks since they were last cleared.
+        let strokes = self.sources.get(self.selected).map_or(0, |source| source.marks(r.uid));
         children.push(Node::row(vec![
             Node::Label {
                 text: match strokes {
@@ -1891,7 +1991,9 @@ fn section(nodes: &mut Vec<Node>, title: &str) {
 
 impl GuestPanel for TexturePanel {
     fn new(_id: String, state: Option<String>) -> TexturePanel {
-        let mut state: PanelState = state.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let saved: Option<PanelState> = state.and_then(|s| serde_json::from_str(&s).ok());
+        let old = saved.as_ref().is_some_and(|s| s.version < STATE_VERSION);
+        let mut state = saved.unwrap_or_default();
         if state.layers.is_empty() {
             state.layers.push(Recipe::default());
         }
@@ -1899,6 +2001,10 @@ impl GuestPanel for TexturePanel {
         if state.hardness <= 0.0 && state.brush <= 0.0 {
             (state.brush, state.hardness) = (3.0, 50.0);
         }
+        if old {
+            state.migrate();
+        }
+        state.version = STATE_VERSION;
         state.host_changed(&crate::host_info());
         TexturePanel { state: RefCell::new(state) }
     }
@@ -2103,6 +2209,15 @@ mod tests {
             nodes(&v).iter().any(|n| n["type"] == "notice" && n["text"].as_str().unwrap().contains("Apply texture"))
         );
         assert!(by_id(&v, "view").is_none());
+        // Ahead to Texture without a model: Model carries no tick.
+        change(&panel, "tabs", json!(STEP_TEXTURE));
+        assert_eq!(step_labels(&view(&panel)), ["1 Model", "2 Texture", "3 Where", "4 Make"]);
+        // A model chosen in the file dialog: on to its texture, as from the gallery.
+        let panel = open();
+        send(&panel, Event::FilePicked { id: "model".into(), name: "a.stl".into(), path: "/tmp/a.stl".into() });
+        let v = view(&panel);
+        assert_eq!(selected_step(&v), STEP_TEXTURE as u64);
+        assert_eq!(step_labels(&v), ["✔ Model", "2 Texture", "3 Where", "4 Make"]);
     }
 
     #[test]
@@ -2179,6 +2294,66 @@ mod tests {
         assert!(matches!(op, PaintOp::Fill { degrees, .. } if degrees == 12.0), "{op:?}");
     }
 
+    /// While "Mark a surface" is in hand the model shows as it is: the surface that lights up is
+    /// then the one a click marks (on the textured preview the relief cuts faces into patches).
+    #[test]
+    fn marking_a_surface_shows_the_model_as_it_is() {
+        let panel = with_model();
+        let plain_button = |panel: &TexturePanel| {
+            let v = view(panel);
+            let b = by_id(&v, "plain").unwrap();
+            (b["label"].as_str().unwrap().to_owned(), b["enabled"].as_bool().unwrap_or(true))
+        };
+        assert!(!panel.state.borrow().shows_plain());
+        assert_eq!(plain_button(&panel), ("Without texture".into(), true));
+        change(&panel, "tool", json!("fill"));
+        assert!(panel.state.borrow().shows_plain(), "the model as it is");
+        assert_eq!(plain_button(&panel), ("With texture".into(), false), "nothing to switch meanwhile");
+        change(&panel, "tool", json!("brush"));
+        assert!(!panel.state.borrow().shows_plain(), "the brush paints on the textured preview");
+        change(&panel, "tool", json!("off"));
+        assert!(!panel.state.borrow().shows_plain());
+    }
+
+    /// The count under "Marked by hand" is the layer's marks since its last Clear: 3 marks, Clear
+    /// all, and nothing is marked (Clear disabled); another layer's marks are its own.
+    #[test]
+    fn the_mark_count_is_the_layers_since_it_was_cleared() {
+        let panel = with_model();
+        change(&panel, "tabs", json!(STEP_WHERE));
+        change(&panel, "tool", json!("fill"));
+        let pick = |panel: &TexturePanel| {
+            let hit = meshgrove_plugin_api::ui::MeshHit { triangle: 0, point: [0.0; 3], normal: [0.0, 0.0, 1.0] };
+            send(panel, Event::MeshPick { id: "view".into(), hit: Some(hit), shift: false });
+        };
+        let count = |panel: &TexturePanel| {
+            let v = view(panel);
+            let text = nodes(&v)
+                .into_iter()
+                .filter_map(|n| n["text"].as_str())
+                .find(|t| t.ends_with("marks") || t.ends_with("mark") || t.starts_with("Nothing marked"))
+                .unwrap()
+                .to_owned();
+            (text, by_id(&v, "clear_marks").unwrap()["enabled"].as_bool().unwrap_or(true))
+        };
+        for _ in 0..3 {
+            pick(&panel);
+        }
+        assert_eq!(count(&panel), ("3 marks".into(), true));
+        click(&panel, "clear_marks");
+        assert_eq!(count(&panel), ("Nothing marked yet".into(), false), "cleared");
+        pick(&panel);
+        assert_eq!(count(&panel), ("1 mark".into(), true), "marked anew");
+        click(&panel, "add_layer");
+        change(&panel, "tabs", json!(STEP_WHERE));
+        assert_eq!(count(&panel), ("Nothing marked yet".into(), false), "a new layer has none");
+        pick(&panel);
+        pick(&panel);
+        assert_eq!(count(&panel).0, "2 marks");
+        change(&panel, "layer", json!("0"));
+        assert_eq!(count(&panel).0, "1 mark", "the first layer's own");
+    }
+
     /// Where: "Marked" is a place of its own, and what a mark means follows it.
     #[test]
     fn marked_is_a_place_and_marks_follow_it() {
@@ -2208,6 +2383,56 @@ mod tests {
         let s = panel.state.borrow();
         assert!(!s.recipe().only_marked && s.recipe().place == Place::Outside);
         assert!(ops(&s).iter().all(|op| !is_include(op)), "the same mark now keeps the texture off");
+    }
+
+    /// Marks of Texgrove 1.1 said themselves what they meant; read now, they keep it (Davis's
+    /// example: a "texture only here" click on the top of a 10 mm cube, on a normal layer,
+    /// textures the top alone, 2 of 12 triangles, as in 1.1). The old steps open where they did,
+    /// and a state saved again is read as it is.
+    #[test]
+    fn marks_and_steps_of_texgrove_1_1_keep_their_meaning() {
+        crate::lang::set("en");
+        let cube = texgrove_core::shapes::cuboid([10.0, 10.0, 10.0]);
+        let textured = |panel: &TexturePanel| {
+            let s = panel.state.borrow();
+            let r = s.recipe();
+            let ops = s.sources[0].ops(None, r.uid, r.only_marked);
+            let on = crate::recipe::On { ops: &ops, part: None };
+            r.mask(&cube, &on).active(&cube).iter().filter(|&&a| a).count()
+        };
+        let click = |at: [f32; 3], normal: [f32; 3], include: bool| json!({"op": "fill", "point": at, "normal": normal, "include": include, "erase": false});
+        let (top, side) = (([5.0, 5.0, 10.0], [0.0, 0.0, 1.0]), ([10.0, 5.0, 5.0], [1.0, 0.0, 0.0]));
+        let old = |only_marked: bool, ops: Vec<Value>, tab: usize| {
+            let state = json!({"sources": [{"reference": "Lib/cube.stl", "name": "cube.stl",
+                                            "strokes": [{"layer": 0, "ops": ops}]}],
+                               "layers": [{"only_marked": only_marked}], "tab": tab, "include": true});
+            TexturePanel::new("texture".into(), Some(state.to_string()))
+        };
+        // "Only here" on the top of a normal layer: the layer goes only on the marked surfaces.
+        let panel = old(false, vec![click(top.0, top.1, true)], 0);
+        assert_eq!(textured(&panel), 2, "the top alone, as in 1.1");
+        assert!(panel.state.borrow().recipe().only_marked);
+        assert_eq!(panel.state.borrow().tab, STEP_TEXTURE, "the old Texture step");
+        let note = panel.state.borrow().message.clone().unwrap().1;
+        assert!(note.contains("layer 1") && note.contains("only on the marked"), "{note}");
+        // Read again after a restart: the same, and nothing moves twice.
+        let saved = panel.snapshot();
+        assert!(!saved.contains("\"include\""), "{saved}");
+        let again = TexturePanel::new("texture".into(), Some(saved));
+        assert_eq!(textured(&again), 2);
+        assert_eq!(again.state.borrow().tab, STEP_TEXTURE);
+        assert!(again.state.borrow().message.is_none());
+        // "No texture here" on the top of a normal layer: all but top and bottom, as before.
+        let panel = old(false, vec![click(top.0, top.1, false)], 2);
+        assert_eq!(textured(&panel), 8);
+        assert!(!panel.state.borrow().recipe().only_marked);
+        assert_eq!(panel.state.borrow().tab, STEP_MODEL, "the old Models step");
+        // On a layer that went only where marked: "only here" on top and side, then "not here" on
+        // the top: the side alone, as in 1.1 (read as "only here", it was top and side).
+        let panel =
+            old(true, vec![click(top.0, top.1, true), click(side.0, side.1, true), click(top.0, top.1, false)], 1);
+        assert_eq!(textured(&panel), 2, "the side alone");
+        assert_eq!(panel.state.borrow().tab, STEP_WHERE, "the old Where step");
     }
 
     /// A project saved with "outside only" and "only on surfaces I mark" both on opens as Marked,
