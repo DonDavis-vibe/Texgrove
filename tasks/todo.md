@@ -233,3 +233,52 @@ Aufgefallen: Kantenlänge wirkt in Stufen (halbiert oder nicht) – ein Dreiecks
       dessen Notizen zeigen Texgroves Banner und Release-Seite), Meshgrove-Entwurf veröffentlichen
 - [ ] Website: Abschnitt für Texgrove (Texte de/en, Bilder mit den shot-tools), Version 0.9.0
 - [ ] Davis: Nachricht an CNC Kitchen (`out/cnc-kitchen-info.md`)
+## UI-Überarbeitung (mit dem Nutzer abgestimmt am 28.11.2026 auf dem Review Desk)
+
+Gewählt: vier Schritte (Modell → Textur → Wo → Erzeugen) wie in Bingrove, die Werkzeugleiste
+immer auf der Vorschau, Ebenen als Zeilen ab zwei Ebenen, „Textur auftragen“ in einer Leiste
+unten, die immer sichtbar ist. Bingroves acht Ordnungsregeln gelten. Mockups: Runden
+`texgrove-concepts` und `texgrove-mix` in `.review/`. Alles lokal (Zweig
+`feature/panel-overhaul`), PR erst, wenn alles fertig ist und der Nutzer es sagt.
+
+### Etappe 0: Meshgrove (Zweig `feature/plugin-form-layout` im Worktree `MeshGrove-forms`)
+- [ ] Malwerkzeug „Fläche“: die glatte Fläche unter dem Zeiger leuchtet vor dem Klick auf
+      (gleiche Regel wie `select::surface`, Kantenwinkel vom Plugin). Optionales Feld, ältere
+      Meshgroves ignorieren es.
+- [ ] Ein Scroll-Bereich lässt Platz für das, was in seiner Spalte danach kommt (Leiste unten).
+- [ ] Tests, Doku (`docs/plugins.md`), installiert, auf dem Desk.
+
+### Etappe 1: Texgrove-Panel
+- [x] Panel-Tests wie in Bingrove (nativ, Host-Info gestubbt); `check.sh` führt sie aus.
+- [x] Vier Schritte mit Schrittleiste und Zurück/Weiter; Werkzeugleiste über der Vorschau
+      (Drehen, Fläche markieren, Pinsel, Auf Fläche legen, Rückgängig, Wiederholen).
+- [x] Leiste unten: „Textur auftragen“ vorn (Plugins können nicht rechtsbündig), dahinter die
+      Zusammenfassung; beim Arbeiten Abbrechen und Fortschritt.
+- [x] Hinweise als ein Knopf „⚠ 2 Hinweise“ über der Vorschau, ganz in Schritt 4.
+- [x] Ordnungsregeln: Paare in einer Zeile, Ausblenden statt Ausgrauen, „Mehr“ für Seltenes.
+
+Achtung: der Zweig braucht die Plugin-API mit `surface_degrees` (Meshgrove 0.15.0, noch nicht
+veröffentlicht). Lokal baut er mit `crates/texgrove-plugin/local-api.toml` gegen
+`../MeshGrove-forms`; die geänderte `Cargo.lock` wird nicht eingecheckt. Vor dem PR: Tag von
+Meshgrove eintragen.
+- [ ] Tests, installiert, auf dem Desk.
+
+### Nach der Desk-Runde zu Etappe 1 (28.11.)
+- [x] Werkzeuge und Hinweiszeile in der 3D-Ansicht (Meshgrove: `tools`, `caption` am MeshView);
+      Meshgroves eigene Knöpfe nach rechts, als Zeichen.
+- [x] Kantenwinkel für „Fläche markieren“ als Schieber; jede Markierung behält ihren Winkel.
+- [x] Die Kamera springt nach einem Klick nicht mehr zurück (Meshgrove: neue Vorschau im selben
+      MeshView übernimmt die Ansicht).
+- [x] Keine Leiste unten: Zusammenfassung über Zurück/Weiter, „Textur auftragen“ rechts
+      (Meshgrove: `spacer` in Zeilen).
+
+### Etappe 2: Ebenen, Suche, Markierungen, Hover
+- [x] Ebenen als Zeilen (Bild, Name, Zusammenfassung, Entfernen) ab zwei Ebenen; „Deckt ab /
+      Kommt dazu“ ab Ebene 2; „Wo“ je Ebene.
+- [x] Texturkacheln mit Namen darunter (Meshgrove: `caption` am Bild), quadratische Bildchen,
+      Suche über alle Gruppen.
+- [x] Markierungen folgen „Flächen“: überall/außen/innen = markiert ohne Textur, „Markiert“ =
+      nur dort. Alte Projekte werden so gelesen. (Vorgezogen nach der Desk-Runde zu Etappe 1.)
+- [x] Neuere Plugin-API, Werkzeug „Fläche“ mit Hover.
+- [ ] Zufallsspaziergang (Schritte, Ebenen, Markierungen, Rückgängig/Wiederholen), der eigene
+      gespeicherte Stand des Nutzers; installiert, auf dem Desk.

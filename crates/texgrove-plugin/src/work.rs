@@ -58,16 +58,41 @@ pub struct Stroke {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum PaintOp {
-    /// A click on a face: its whole smooth surface.
-    Fill { point: [f32; 3], normal: [f32; 3], include: bool, erase: bool },
+    /// A click on a face: its whole smooth surface, up to edges sharper than `degrees`.
+    Fill {
+        point: [f32; 3],
+        normal: [f32; 3],
+        /// What the mark said in Texgrove 1.1 and before ("texture only here" or "no texture
+        /// here"), read from an old state only to move it to a layer of that meaning
+        /// ([`crate::panel`]'s migration); a mark means what its layer says now.
+        #[serde(default, rename = "include", skip_serializing)]
+        old_include: Option<bool>,
+        erase: bool,
+        #[serde(default = "fill_degrees")]
+        degrees: f32,
+    },
     /// A touch of the brush.
-    Dab { centre: [f32; 3], normal: [f32; 3], radius: f32, hardness: f32, include: bool, erase: bool },
+    Dab {
+        centre: [f32; 3],
+        normal: [f32; 3],
+        radius: f32,
+        hardness: f32,
+        /// As for `Fill`.
+        #[serde(default, rename = "include", skip_serializing)]
+        old_include: Option<bool>,
+        erase: bool,
+    },
     /// Everything before is forgotten.
     Clear,
 }
 
-/// Faces differing by no more than this many degrees count as one surface for a click.
-const FILL_DEGREES: f32 = 30.0;
+/// Faces differing by no more than this many degrees count as one surface for a click, unless
+/// the user set another angle.
+pub(crate) const FILL_DEGREES: f32 = 30.0;
+
+fn fill_degrees() -> f32 {
+    FILL_DEGREES
+}
 
 const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -169,29 +194,33 @@ impl Source {
             .collect();
     }
 
+    /// How many strokes count for layer `layer`: its own since it was last cleared.
+    pub fn marks(&self, layer: u32) -> usize {
+        let own: Vec<&Stroke> = self.strokes.iter().filter(|stroke| stroke.layer == layer).collect();
+        let cleared = own.iter().rposition(|stroke| stroke.ops.contains(&PaintOp::Clear)).map_or(0, |i| i + 1);
+        own.len() - cleared
+    }
+
     /// The user's strokes for one layer for the kernel, in the coordinates of `part` (or the
-    /// model's own).
-    pub fn ops(&self, part: Option<&Part>, layer: u32) -> Vec<Op> {
+    /// model's own). What a mark means is the layer's: with `marked_only` the texture goes only
+    /// there, else a marked surface gets none. (Marks of Texgrove 1.1, which said it per mark,
+    /// are moved to a layer of their meaning when the panel's state is read.)
+    pub fn ops(&self, part: Option<&Part>, layer: u32, marked_only: bool) -> Vec<Op> {
         let point = |p: [f32; 3]| part.map_or(p, |part| part.to_local(p));
         let dir = |d: [f32; 3]| part.map_or(d, |part| part.dir_to_local(d));
-        let kind = |include: bool| if include { DabKind::Include } else { DabKind::Exclude };
+        let kind = if marked_only { DabKind::Include } else { DabKind::Exclude };
         self.strokes
             .iter()
             .filter(|stroke| stroke.layer == layer)
             .flat_map(|stroke| &stroke.ops)
             .map(|op| match *op {
                 PaintOp::Clear => Op::Clear,
-                PaintOp::Fill { point: p, normal, include, erase } => {
-                    Op::Fill { point: point(p), normal: dir(normal), kind: kind(include), erase, degrees: FILL_DEGREES }
+                PaintOp::Fill { point: p, normal, erase, degrees, .. } => {
+                    Op::Fill { point: point(p), normal: dir(normal), kind, erase, degrees: degrees.clamp(1.0, 90.0) }
                 }
-                PaintOp::Dab { centre, normal, radius, hardness, include, erase } => Op::Dab(Dab {
-                    centre: point(centre),
-                    normal: dir(normal),
-                    radius,
-                    hardness,
-                    kind: kind(include),
-                    erase,
-                }),
+                PaintOp::Dab { centre, normal, radius, hardness, erase, .. } => {
+                    Op::Dab(Dab { centre: point(centre), normal: dir(normal), radius, hardness, kind, erase })
+                }
             })
             .collect()
     }
@@ -466,7 +495,7 @@ fn texture(
     let built: Vec<pipeline::Layer> = layers
         .iter()
         .zip(maps)
-        .map(|(layer, map)| layer.layer(mesh, map, &On { ops: &source.ops(part, layer.uid), part }))
+        .map(|(layer, map)| layer.layer(mesh, map, &On { ops: &source.ops(part, layer.uid, layer.only_marked), part }))
         .collect();
     let mut untouched = vec![true; mesh.triangles.len()];
     for layer in &built {

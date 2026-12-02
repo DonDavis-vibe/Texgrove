@@ -87,3 +87,15 @@ impl Guest for Texgrove {
 }
 
 meshgrove_plugin_api::export_plugin!(Texgrove);
+
+/// What Meshgrove says about itself; in tests a Meshgrove in English, without the host.
+pub(crate) fn host_info() -> meshgrove_plugin_api::HostInfo {
+    #[cfg(test)]
+    {
+        meshgrove_plugin_api::HostInfo { language: "en".into(), api: API_VERSION.into(), ..Default::default() }
+    }
+    #[cfg(not(test))]
+    {
+        guest::info()
+    }
+}

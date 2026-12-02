@@ -118,7 +118,9 @@ fn pixels(map: &Heightmap, tiles: f32) -> (u32, Vec<u8>) {
     } else {
         map
     };
-    let rows = ((SIZE as f32) * map.aspect.min(1.0)).round().max(8.0) as u32;
+    // Square, also for a map wider than tall: it repeats downwards, so a gallery's tiles keep
+    // one size and their names stand in one line.
+    let rows = SIZE;
     let mut pixels = Vec::with_capacity((SIZE * rows) as usize);
     let step = 1.0 / SIZE as f32;
     for y in 0..rows {
@@ -135,4 +137,24 @@ fn pixels(map: &Heightmap, tiles: f32) -> (u32, Vec<u8>) {
         }
     }
     (rows, pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every texture of the gallery has a square picture, also the wide Hero patterns.
+    #[test]
+    fn every_picture_is_square() {
+        crate::lang::set("en");
+        let mut checked = Vec::new();
+        for group in [crate::textures::Group::Patterns, crate::textures::Group::Nature, crate::textures::Group::Hero] {
+            for (id, _) in group.textures() {
+                let (rows, pixels) = pixels_of(&id).unwrap_or_else(|| panic!("{id} has a picture"));
+                assert_eq!((rows, pixels.len()), (SIZE, (SIZE * SIZE) as usize), "{id}");
+                checked.push(id);
+            }
+        }
+        assert!(checked.iter().any(|id| id == "hero_wiggle") && checked.len() > 40, "{checked:?}");
+    }
 }

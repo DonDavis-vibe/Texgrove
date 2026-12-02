@@ -27,7 +27,7 @@ und auch eine KI wie Claude kann es bedienen.
 
 ## Installieren
 
-Texgrove braucht Meshgrove **0.9.1 oder neuer**.
+Texgrove braucht Meshgrove **0.15 oder neuer** (Texgrove 1.1.0 und älter: 0.9.1).
 
 1. `texgrove.wasm` und `texgrove.wasm.sha256` aus den
    [Releases](https://github.com/DonDavis-vibe/Texgrove/releases) laden und prüfen:
@@ -44,13 +44,16 @@ Texgrove braucht Meshgrove **0.9.1 oder neuer**.
 ## Benutzen
 
 Ein oder mehrere Modelle in Meshgroves Galerie mit rechts anklicken und **Textur auftragen …**
-wählen, oder den gleichnamigen Knopf im Info-Bereich drücken. Das Panel zeigt eine grobe
-Vorschau; Textur wählen, Kachelgröße und Tiefe einstellen, sagen, wohin sie soll, und **Textur
-auftragen** drücken. Die neue Datei liegt neben dem Original, mit dem Tag „Texturiert“ und
-allen Einstellungen in der Notiz; im Reiter *Datei* lässt sie sich gleich auf eine Druckliste
-setzen. Rückgängig geht über Meshgroves Verlauf.
+wählen, oder den gleichnamigen Knopf im Info-Bereich drücken. Das Panel geht in vier Schritten,
+einer nach dem anderen: *Modell*, *Textur* (aus den Bildern wählen oder alle durchsuchen,
+Kachelgröße und Tiefe einstellen), *Wo* (rundum, nur außen oder innen, oder nur auf Flächen, die
+du markierst; bis zu vier Ebenen) und *Erzeugen* (die Datei und eine Druckliste). **Textur
+auftragen** steht in jedem Schritt unten rechts. Die 3D-Ansicht zeigt eine grobe Vorschau mit
+den Werkzeugen darüber: eine Fläche per Klick markieren, mit dem Pinsel malen oder eine Fläche
+aufs Bett legen. Die neue Datei liegt neben dem Original, mit dem Tag „Texturiert“ und allen
+Einstellungen in der Notiz. Rückgängig geht über Meshgroves Verlauf.
 
-![Texgroves Panel in Meshgrove: ein Drehknopf mit Geflecht nur auf der Außenseite, der Knopf „Textur auftragen“ über den Reitern Textur, Wohin, Modelle und Datei, die Texturgalerie und ihre Einstellungen](assets/screenshot-panel.de.png)
+![Texgroves Panel in Meshgrove: links ein Drehknopf mit Waben, darüber die Werkzeuge Drehen, Fläche markieren, Pinsel und Auf Fläche legen; rechts Schritt 2 von 4, Textur, mit der Mustergalerie, einer Suche, Kachelgröße und Tiefe, darunter die Zusammenfassung, Zurück, Weiter und Textur auftragen](assets/screenshot-panel.de.png)
 
 ## Mit einer KI
 

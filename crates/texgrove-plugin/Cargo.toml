@@ -14,13 +14,17 @@ crate-type = ["cdylib"]
 
 [dependencies]
 texgrove-core = { path = "../texgrove-core" }
-# The plugin API of Meshgrove 0.9.0 (API 0.2). To build against a local checkout of Meshgrove
-# instead (for an API that is not tagged yet), put
-#   [patch."https://github.com/DonDavis-vibe/MeshGrove"]
+# The plugin API of Meshgrove. Until Meshgrove 0.15.0 is released, the branch of its pull
+# request, which brings the plugin parts this panel uses (pictures of meshes, a 3D view that fits
+# the model, sizes on the model, forms that line up). Once it is released:
+#   meshgrove-plugin-api = { git = "https://github.com/DonDavis-vibe/MeshGrove", tag = "v0.15.0", features = ["guest"] }
+# To build against a local checkout of Meshgrove instead, put
+#   [patch."<the git address below>"]
 #   meshgrove-plugin-api = { path = "/path/to/MeshGrove/crates/meshgrove-plugin-api" }
 # into crates/texgrove-plugin/local-api.toml (not committed); scripts/build.sh and check.sh pass
-# it to cargo.
-meshgrove-plugin-api = { git = "https://github.com/DonDavis-vibe/MeshGrove", tag = "v0.9.0", features = ["guest"] }
+# it to cargo and put the committed Cargo.lock back afterwards. The manifest names the crate's
+# API_VERSION, 0.4.0: Meshgrove 0.15 or newer, older ones refuse the plugin.
+meshgrove-plugin-api = { git = "https://github.com/Rec0iL/MeshGrove", branch = "feature/plugin-form-layout", features = ["guest"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 png = { version = "0.18", default-features = false }

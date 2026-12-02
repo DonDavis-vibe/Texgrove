@@ -1,8 +1,22 @@
 # Changelog
 
 Texgrove is a Meshgrove plugin: a release is one `texgrove.wasm`, installed under *Settings →
-Plugins*. It needs Meshgrove 0.9.1 or newer. The command line and the kernel carry the same
-version number.
+Plugins*. It needs Meshgrove 0.15 or newer (1.1.0 and before: 0.9.1). The command line and the
+kernel carry the same version number.
+
+## Not released yet
+
+- **The panel** goes in four steps, *Model*, *Texture*, *Where* and *Make*, with *Apply texture*
+  at the bottom right of each: the tools stand over the 3D view, the layers are rows, the
+  textures pictures with their names under them, and a search over all of them follows the
+  typing. *Where* has "Only marked surfaces" as a place of its own: a layer's marks now say
+  for all of them whether the texture goes only there or not there.
+- A panel saved by 1.1 opens on the same step, and its marks keep their meaning: a layer whose
+  marks said "texture only here" goes only on the marked surfaces; a note says so.
+- While *Mark a surface* is in hand, the 3D view shows the model without texture, so the
+  surface that lights up is the one a click marks.
+- Needs Meshgrove 0.15 or newer (plugin API 0.4): on an older one the panel's bar of buttons
+  would scroll out of sight, so it refuses the plugin with "update Meshgrove".
 
 ## 1.1.0 – 2026-11-10
 

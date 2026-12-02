@@ -116,6 +116,17 @@ impl Group {
         }
     }
 
+    /// The name in a row of buttons, short.
+    pub fn short(self) -> &'static str {
+        match self {
+            Group::Favourites => "★",
+            Group::Patterns => tr("Muster", "Patterns"),
+            Group::Nature => tr("Natur", "Nature"),
+            Group::Hero => "Hero",
+            Group::Own => tr("Eigene", "Yours"),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Group::Favourites => tr("★ Favoriten", "★ Favourites"),
@@ -180,6 +191,20 @@ pub fn toggle_favourite(texture: &str) -> Result<(), String> {
     }
     std::fs::create_dir_all(DIR).map_err(|e| e.to_string())?;
     std::fs::write(FAVOURITES, serde_json::to_vec(&starred).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+/// The textures of every group whose name (as shown) or id holds `query`, any case: a search
+/// over the whole gallery. Each once, in the order of the groups.
+pub fn search(query: &str) -> Vec<(String, String)> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    Group::KINDS
+        .iter()
+        .flat_map(|group| group.textures())
+        .filter(|(id, name)| name.to_lowercase().contains(&query) || id.to_lowercase().contains(&query))
+        .collect()
 }
 
 /// The name of a texture for people.
