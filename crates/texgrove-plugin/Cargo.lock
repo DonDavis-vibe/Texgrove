@@ -189,7 +189,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "meshgrove-plugin-api"
 version = "0.4.0"
-source = "git+https://github.com/Rec0iL/MeshGrove?branch=feature%2Fplugin-form-layout#1f41ddf2c1a15574d1527c1be76e2f9d0482941d"
+source = "git+https://github.com/DonDavis-vibe/MeshGrove?tag=v0.15.0#bc60ac88ed4bf310d9ba213a36db51d9ea9b3ddb"
 dependencies = [
  "serde",
  "serde_json",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "texgrove-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "libm",
  "png",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "texgrove-plugin"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "meshgrove-plugin-api",
