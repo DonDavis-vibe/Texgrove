@@ -189,7 +189,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "meshgrove-plugin-api"
 version = "0.4.0"
-source = "git+https://github.com/DonDavis-vibe/MeshGrove?tag=v0.15.0#bc60ac88ed4bf310d9ba213a36db51d9ea9b3ddb"
+source = "git+https://github.com/DonDavis-vibe/MeshGrove?tag=v0.15.0#d9eaae0dacfde071e5cc569ba766530782f16f9d"
 dependencies = [
  "serde",
  "serde_json",
