@@ -4,7 +4,7 @@ Texgrove is a Meshgrove plugin: a release is one `texgrove.wasm`, installed unde
 Plugins*. It needs Meshgrove 0.15 or newer (1.1.0 and before: 0.9.1). The command line and the
 kernel carry the same version number.
 
-## 1.2.0 – 2026-12-04
+## 1.2.0 – 2026-12-05
 
 - **The panel** goes in four steps, *Model*, *Texture*, *Where* and *Make*, with *Apply texture*
   at the bottom right of each: the tools stand over the 3D view, the layers are rows, the
